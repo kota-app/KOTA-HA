@@ -30,6 +30,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import KotaApiClient, KotaApiError
+from .qr import async_create_qr, async_release_qr
 from .const import (
     CONF_AREAS,
     CONF_BASE_URL,
@@ -88,6 +89,7 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
         self._token: str | None = None
         self._pair_task: asyncio.Task | None = None
         self._pair_error: str | None = None
+        self._qr_path: str | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -108,6 +110,7 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
             self._installation_id = registration["installation_id"]
             self._pairing_code = registration["pairing_code"]
             self._temp_token = registration["temp_token"]
+            self._qr_path = async_create_qr(self.hass, self._pairing_code)
             return await self.async_step_pair()
 
         return self.async_show_form(step_id="user", data_schema=self._user_schema())
@@ -129,10 +132,17 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
                 step_id="pair",
                 progress_action="wait_for_link",
                 progress_task=self._pair_task,
-                description_placeholders={"code": self._pairing_code or ""},
+                description_placeholders={
+                    "code": self._pairing_code or "",
+                    # Empty when segno is missing, so the step renders as the
+                    # code alone rather than a broken image.
+                    "qr": f"![]({self._qr_path})" if self._qr_path else "",
+                },
             )
 
         self._pair_task = None
+        async_release_qr(self.hass, self._qr_path)
+        self._qr_path = None
         if self._pair_error:
             return self.async_show_progress_done(next_step_id="pair_failed")
         if self.source == SOURCE_REAUTH:
@@ -218,6 +228,7 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
         self._installation_id = registration["installation_id"]
         self._pairing_code = registration["pairing_code"]
         self._temp_token = registration["temp_token"]
+        self._qr_path = async_create_qr(self.hass, self._pairing_code)
         return await self.async_step_pair()
 
     async def async_step_pair_failed(

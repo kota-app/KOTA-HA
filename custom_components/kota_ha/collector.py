@@ -334,6 +334,11 @@ class Collector:
         return self._resolution.rooms
 
     @property
+    def skipped(self) -> list[str]:
+        """Entities in a mapped room that could not be classified."""
+        return list(self._resolution.skipped)
+
+    @property
     def buffered(self) -> int:
         return len(self._buffer)
 

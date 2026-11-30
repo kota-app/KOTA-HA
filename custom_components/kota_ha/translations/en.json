@@ -10,7 +10,7 @@
       },
       "pair": {
         "title": "Enter this code in the KOTA app",
-        "description": "Open the KOTA app, go to Home Assistant and enter:\n\n## {code}\n\nThe code is valid for ten minutes. This page continues by itself once you have entered it."
+        "description": "Open the KOTA app, go to Home Assistant, and scan this code:\n\n{qr}\n\nOr enter it by hand:\n\n## {code}\n\nThe code is valid for ten minutes. This page continues by itself once you have entered it."
       },
       "pair_failed": {
         "title": "Pairing did not finish",
