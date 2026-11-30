@@ -1,0 +1,342 @@
+"""Watches the tracked sensors and ships their readings to KOTA.
+
+Every state change of a tracked entity becomes one record. Records are
+buffered and flushed on a timer rather than sent as they arrive, because the
+backend allows 240 requests an hour per installation: a chatty house has to
+produce *larger batches*, never more requests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+from collections import deque
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+)
+from homeassistant.util import dt as dt_util
+
+from .api import (
+    KotaApiClient,
+    KotaAuthError,
+    KotaBadRequest,
+    KotaRateLimited,
+    KotaServerError,
+)
+from .const import (
+    BACKOFF_JITTER,
+    BACKOFF_MAX,
+    BACKOFF_START,
+    BUFFER_CAP,
+    MAX_BATCH,
+    REGISTRY_DEBOUNCE,
+)
+from .rooms import Resolution, TrackedEntity, resolve
+
+_LOGGER = logging.getLogger(__name__)
+
+# States that are not readings. Dropping them here rather than sending them
+# keeps the batch free of records the backend would refuse outright.
+NON_NUMERIC_STATES = frozenset({"unknown", "unavailable", "none", ""})
+
+
+class Collector:
+    """Owns the listener, the buffer and the flush loop for one installation."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        client: KotaApiClient,
+        flush_interval: int,
+    ) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.client = client
+        self.flush_interval = flush_interval
+
+        self._buffer: deque[dict[str, Any]] = deque(maxlen=BUFFER_CAP)
+        self._resolution = Resolution()
+        self._unsub_states = None
+        self._unsub_timer = None
+        self._unsub_registry: list = []
+        self._debounce_handle = None
+        self._flush_lock = asyncio.Lock()
+        self._backoff = 0
+        self._stopped = False
+
+        # Diagnostics. Counters rather than log lines, so a sensor that is
+        # unavailable half the time does not fill the log.
+        self.dropped_overflow = 0
+        self.dropped_non_numeric = 0
+        self.sent = 0
+        self.last_error: str | None = None
+        self._logged_skips: set[str] = set()
+
+    # --- lifecycle -----------------------------------------------------------
+
+    async def async_start(self) -> None:
+        await self.async_resolve(push_rooms=True)
+        self._subscribe_registries()
+        self._schedule_flush(self.flush_interval)
+
+    async def async_stop(self) -> None:
+        self._stopped = True
+        if self._unsub_states:
+            self._unsub_states()
+            self._unsub_states = None
+        if self._unsub_timer:
+            self._unsub_timer()
+            self._unsub_timer = None
+        if self._debounce_handle:
+            self._debounce_handle()
+            self._debounce_handle = None
+        for unsub in self._unsub_registry:
+            unsub()
+        self._unsub_registry = []
+        # One last attempt, so stopping Home Assistant cleanly does not
+        # discard what is already buffered.
+        await self.async_flush()
+
+    # --- resolution ----------------------------------------------------------
+
+    async def async_resolve(self, *, push_rooms: bool) -> None:
+        """Re-read the registries and re-point the state listener."""
+        # Called on the event loop on purpose: the registries are not
+        # thread-safe, and reading them is cheap.
+        resolution = resolve(self.hass, self.entry)
+        self._resolution = resolution
+
+        for entity_id in resolution.skipped:
+            if entity_id not in self._logged_skips:
+                self._logged_skips.add(entity_id)
+                _LOGGER.info(
+                    "Skipping %s: no supported device_class, and its unit is not "
+                    "one that can be mapped safely. Set a device class for it in "
+                    "Home Assistant to include it",
+                    entity_id,
+                )
+
+        if self._unsub_states:
+            self._unsub_states()
+            self._unsub_states = None
+        if resolution.entities:
+            # Track exactly the entities we care about rather than listening
+            # to every state change in the house: an unrelated chatty
+            # integration should cost us nothing.
+            self._unsub_states = async_track_state_change_event(
+                self.hass, list(resolution.entities), self._handle_state_change
+            )
+
+        _LOGGER.debug(
+            "Tracking %d entities across %d rooms (%d skipped)",
+            len(resolution.entities),
+            len(resolution.rooms),
+            len(resolution.skipped),
+        )
+
+        if push_rooms and resolution.rooms:
+            try:
+                await self.client.put_rooms(resolution.room_payload())
+            except KotaAuthError as err:
+                _LOGGER.warning("KOTA rejected the token while declaring rooms: %s", err)
+                self.entry.async_start_reauth(self.hass)
+            except Exception as err:  # noqa: BLE001 - logged and retried later
+                _LOGGER.warning("Could not declare rooms: %s", err)
+
+    def _subscribe_registries(self) -> None:
+        """Re-resolve when areas, devices or entities change.
+
+        Moving a sensor to another room should work without restarting Home
+        Assistant. These events arrive in bursts - renaming an area emits one
+        per affected entity - so the work is debounced.
+        """
+        for signal in (
+            ar.EVENT_AREA_REGISTRY_UPDATED,
+            dr.EVENT_DEVICE_REGISTRY_UPDATED,
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+        ):
+            self._unsub_registry.append(
+                self.hass.bus.async_listen(signal, self._handle_registry_event)
+            )
+
+    @callback
+    def _handle_registry_event(self, _event: Event) -> None:
+        if self._debounce_handle:
+            self._debounce_handle()
+        self._debounce_handle = async_call_later(
+            self.hass, REGISTRY_DEBOUNCE, self._debounced_resolve
+        )
+
+    async def _debounced_resolve(self, _now: datetime) -> None:
+        self._debounce_handle = None
+        await self.async_resolve(push_rooms=True)
+
+    # --- collection ----------------------------------------------------------
+
+    @callback
+    def _handle_state_change(self, event: Event[EventStateChangedData]) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        tracked = self._resolution.entities.get(new_state.entity_id)
+        if tracked is None:
+            return
+
+        raw = (new_state.state or "").strip()
+        if raw.lower() in NON_NUMERIC_STATES:
+            self.dropped_non_numeric += 1
+            return
+        try:
+            value = float(raw)
+        except ValueError:
+            self.dropped_non_numeric += 1
+            return
+
+        if len(self._buffer) == BUFFER_CAP:
+            # The deque drops the oldest for us; count it so the loss is
+            # visible rather than silent. Recent readings are what the rules
+            # need, so dropping the oldest is the right end to lose.
+            self.dropped_overflow += 1
+
+        self._buffer.append(
+            {
+                "entity_id": tracked.entity_id,
+                "room_key": tracked.room_key,
+                "device_class": tracked.device_class,
+                "unit": tracked.unit or _unit_from(new_state),
+                "value": value,
+                "timestamp": (
+                    new_state.last_updated or dt_util.utcnow()
+                ).isoformat(),
+            }
+        )
+
+    # --- flushing ------------------------------------------------------------
+
+    def _schedule_flush(self, delay: float) -> None:
+        if self._stopped:
+            return
+        if self._unsub_timer:
+            self._unsub_timer()
+        self._unsub_timer = async_call_later(self.hass, delay, self._timer_flush)
+
+    async def _timer_flush(self, _now: datetime) -> None:
+        self._unsub_timer = None
+        await self.async_flush()
+        self._schedule_flush(self._next_delay())
+
+    def _next_delay(self) -> float:
+        if not self._backoff:
+            return self.flush_interval
+        # Jitter spreads the herd: without it every installation that was
+        # offline during a backend restart comes back in lockstep.
+        jitter = self._backoff * BACKOFF_JITTER
+        return self._backoff + random.uniform(-jitter, jitter)
+
+    def _fail(self, reason: str, *, floor: int = 0) -> None:
+        self.last_error = reason
+        self._backoff = max(
+            floor, min(BACKOFF_MAX, (self._backoff or BACKOFF_START // 2) * 2)
+        )
+
+    async def async_flush(self) -> None:
+        """Send one batch, if there is anything to send."""
+        if self._flush_lock.locked():
+            # A previous flush is still in flight; its own completion
+            # reschedules. Queueing another would multiply requests under
+            # exactly the conditions the rate limit cares about.
+            return
+        async with self._flush_lock:
+            if not self._buffer:
+                self._backoff = 0
+                return
+
+            batch = [self._buffer.popleft() for _ in range(min(MAX_BATCH, len(self._buffer)))]
+            try:
+                result = await self.client.ingest(batch)
+            except KotaAuthError as err:
+                # Put it back: the data is fine, the credential is not.
+                self._requeue(batch)
+                self._stopped = True
+                # Ask Home Assistant to prompt for re-pairing. Raising
+                # ConfigEntryAuthFailed here would only log a traceback:
+                # Home Assistant turns that exception into a reauth flow when
+                # it comes from setup or a coordinator, not from a timer
+                # callback like this one.
+                _LOGGER.warning(
+                    "KOTA rejected the installation token, so uploading has "
+                    "stopped and Home Assistant will ask you to pair again: %s",
+                    err,
+                )
+                self.last_error = str(err)
+                self.entry.async_start_reauth(self.hass)
+                return
+            except KotaRateLimited as err:
+                self._requeue(batch)
+                self._fail(f"rate limited, waiting {err.retry_after}s", floor=err.retry_after)
+                return
+            except KotaBadRequest as err:
+                # Keeping this batch would poison the buffer: every later
+                # flush would fail on the same record.
+                _LOGGER.error(
+                    "Backend refused a batch of %d readings and it will never "
+                    "be accepted, so it has been dropped: %s",
+                    len(batch),
+                    err,
+                )
+                self.last_error = str(err)
+                self._backoff = 0
+                return
+            except KotaServerError as err:
+                self._requeue(batch)
+                self._fail(str(err))
+                _LOGGER.debug("Flush failed, will retry: %s", err)
+                return
+
+            self.sent += len(batch)
+            self._backoff = 0
+            self.last_error = None
+            accepted = result.get("accepted") if isinstance(result, dict) else None
+            if accepted is not None and accepted != len(batch):
+                # The contract says all-or-nothing, so this cannot happen -
+                # if it ever does, the contract changed under us.
+                _LOGGER.warning(
+                    "Sent %d readings but the backend accepted %d",
+                    len(batch),
+                    accepted,
+                )
+
+    def _requeue(self, batch: list[dict[str, Any]]) -> None:
+        """Put an unsent batch back at the front, oldest first."""
+        for record in reversed(batch):
+            if len(self._buffer) == BUFFER_CAP:
+                self.dropped_overflow += 1
+            self._buffer.appendleft(record)
+
+    # --- diagnostics ---------------------------------------------------------
+
+    @property
+    def tracked(self) -> dict[str, TrackedEntity]:
+        return self._resolution.entities
+
+    @property
+    def rooms(self) -> dict[str, str]:
+        return self._resolution.rooms
+
+    @property
+    def buffered(self) -> int:
+        return len(self._buffer)
+
+
+def _unit_from(state) -> str:
+    return state.attributes.get("unit_of_measurement") or ""

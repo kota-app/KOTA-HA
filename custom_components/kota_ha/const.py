@@ -1,0 +1,119 @@
+"""Constants for the KOTA Home Assistant integration."""
+
+from __future__ import annotations
+
+from typing import Final
+
+DOMAIN: Final = "kota_ha"
+
+# Where readings go. The backend holds the only InfluxDB credential, so this
+# is an ordinary API host rather than anything sensitive.
+DEFAULT_BASE_URL: Final = "https://app.kota-app.com"
+
+CONF_BASE_URL: Final = "base_url"
+CONF_INSTALLATION_ID: Final = "installation_id"
+CONF_TOKEN: Final = "token"
+CONF_ROOM_SOURCE: Final = "room_source"
+CONF_AREAS: Final = "areas"
+CONF_FLUSH_INTERVAL: Final = "flush_interval"
+
+ROOM_SOURCE_AREAS: Final = "areas"
+ROOM_SOURCE_CUSTOM: Final = "custom"
+ROOM_SOURCE_BOTH: Final = "both"
+
+SUBENTRY_TYPE_ROOM: Final = "room"
+
+# Room types, from the HOME library's SPATIAL sheet (rules HS01-HS30). The
+# backend validates against this same list and stores anything it does not
+# recognise as "other", so adding a type here does not break against an older
+# backend.
+#
+# Deliberately absent: whole_flat (HS28-HS30), which the backend derives by
+# aggregating a user's rooms rather than anything a user assigns.
+ROOM_TYPES: Final[tuple[str, ...]] = (
+    "hallway",
+    "living_room",
+    "kitchen",
+    "bathroom",
+    "wc",
+    "bedroom",
+    # Separate from childs_room: HS17 is a critical alert above 22C in the
+    # sleep window, with thresholds an older child's room does not share.
+    "childs_room_infant",
+    "childs_room",
+    "teens_room",
+    "home_office",
+    "other",
+)
+
+DEFAULT_ROOM_TYPE: Final = "other"
+
+# Home Assistant device classes we forward. Anything else is skipped at the
+# collector rather than sent and rejected.
+SUPPORTED_DEVICE_CLASSES: Final[frozenset[str]] = frozenset(
+    {
+        "temperature",
+        "humidity",
+        "carbon_dioxide",
+        "pm1",
+        "pm25",
+        "pm10",
+        "volatile_organic_compounds_parts",
+        "illuminance",
+        "pressure",
+        "atmospheric_pressure",
+    }
+)
+
+# Sensors with no device_class, rescued by unit. Deliberately short and
+# conservative: guessing wrong silently corrupts the thresholds downstream,
+# which is worse than skipping the entity and saying so.
+#
+# Not here, on purpose:
+#   °C / °F  - could be air, water, a CPU or a fridge
+#   %        - humidity, battery, or anything else
+#   µg/m³    - covers pm1/pm2.5/pm4/pm10 *and* the absolute VOC form, so there
+#              is no single safe mapping
+UNIT_TO_DEVICE_CLASS: Final[dict[str, str]] = {
+    "ppm": "carbon_dioxide",
+    "lx": "illuminance",
+    "lux": "illuminance",
+    "hPa": "pressure",
+    "mbar": "pressure",
+}
+
+# Ingest tuning. The backend sits behind a 240 requests/hour per-token rate
+# limit, which is what makes these load-bearing rather than cosmetic.
+#
+# 30 s = 120 requests/hour, half the budget, leaving room for retries. The
+# floor matches the ceiling exactly and must not be lowered: a chatty
+# installation is meant to produce larger batches, not more requests.
+DEFAULT_FLUSH_INTERVAL: Final = 30
+MIN_FLUSH_INTERVAL: Final = 15
+MAX_FLUSH_INTERVAL: Final = 300
+
+# Well inside the backend's 5000-record limit and its 10 MB body limit
+# (~200 B/record).
+MAX_BATCH: Final = 5000
+
+# Bounded ring buffer. On overflow the oldest records are dropped and counted:
+# the rules care about what is happening now, not an hour ago.
+BUFFER_CAP: Final = 50000
+
+# Backoff for a failing flush, with jitter. Without jitter every installation
+# that was offline during a backend restart comes back in lockstep.
+BACKOFF_START: Final = 30
+BACKOFF_MAX: Final = 900
+BACKOFF_JITTER: Final = 0.25
+
+# Pairing. The code is valid for ten minutes; polling starts fast and eases
+# off so a slow user does not spend the installation's whole rate budget.
+PAIRING_POLL_FAST: Final = 3
+PAIRING_POLL_MEDIUM: Final = 5
+PAIRING_POLL_SLOW: Final = 10
+PAIRING_FAST_UNTIL: Final = 30
+PAIRING_MEDIUM_UNTIL: Final = 120
+
+# Registry changes arrive in bursts - renaming an area emits one event per
+# affected entity - so re-resolution is debounced.
+REGISTRY_DEBOUNCE: Final = 5.0

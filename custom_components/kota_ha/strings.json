@@ -1,0 +1,95 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to KOTA",
+        "description": "Home Assistant will send readings from the rooms you choose to KOTA. Leave the address as it is unless you were told otherwise.",
+        "data": {
+          "base_url": "KOTA server address"
+        }
+      },
+      "pair": {
+        "title": "Enter this code in the KOTA app",
+        "description": "Open the KOTA app, go to Home Assistant and enter:\n\n## {code}\n\nThe code is valid for ten minutes. This page continues by itself once you have entered it."
+      },
+      "pair_failed": {
+        "title": "Pairing did not finish",
+        "description": "The code was not entered in time, or the server refused it ({error}). Select Submit to get a new code."
+      },
+      "rooms": {
+        "title": "Which rooms should KOTA see?",
+        "description": "Pick the Home Assistant areas for each kind of room. Temperature, humidity, CO2, particulate, VOC, light and pressure sensors in those areas are sent to KOTA; everything else is left alone. You can add rooms that are not areas later, from the integration page."
+      },
+      "reauth_confirm": {
+        "title": "Pair with KOTA again",
+        "description": "KOTA is no longer accepting this installation - usually because it was removed from the KOTA app. Select Submit to get a new pairing code. Your rooms are kept."
+      }
+    },
+    "progress": {
+      "wait_for_link": "Waiting for the code to be entered in the KOTA app..."
+    },
+    "error": {
+      "cannot_connect": "Could not reach the KOTA server. Check the address and this machine's internet connection."
+    },
+    "abort": {
+      "already_configured": "This KOTA installation is already set up here.",
+      "reauth_successful": "Paired again. Readings are being sent as before."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "KOTA settings",
+        "description": "Change which areas are reported, and how often readings are sent.",
+        "data": {
+          "flush_interval": "Seconds between uploads"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "title": "Custom room",
+      "step": {
+        "room": {
+          "title": "Add a room",
+          "description": "A room built from individual sensors rather than a Home Assistant area. Sensors listed here are reported for this room and are left out of any area-based room they would otherwise belong to.",
+          "data": {
+            "name": "Room name",
+            "room_type": "Kind of room",
+            "entities": "Sensors"
+          }
+        },
+        "reconfigure": {
+          "title": "Edit room",
+          "data": {
+            "name": "Room name",
+            "room_type": "Kind of room",
+            "entities": "Sensors"
+          }
+        }
+      },
+      "initiate_flow": {
+        "user": "Add a custom room"
+      },
+      "entry_type": "Room"
+    }
+  },
+  "selector": {
+    "room_type": {
+      "options": {
+        "hallway": "Hallway",
+        "living_room": "Living room",
+        "kitchen": "Kitchen",
+        "bathroom": "Bathroom",
+        "wc": "Toilet",
+        "bedroom": "Bedroom",
+        "childs_room_infant": "Child's room (baby)",
+        "childs_room": "Child's room",
+        "teens_room": "Teenager's room",
+        "home_office": "Home office",
+        "other": "Other"
+      }
+    }
+  }
+}

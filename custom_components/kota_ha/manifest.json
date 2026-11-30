@@ -1,0 +1,12 @@
+{
+  "domain": "kota_ha",
+  "name": "KOTA",
+  "codeowners": ["@kota-app"],
+  "config_flow": true,
+  "documentation": "https://gitea.kota-app.com/KOTA/kota-ha",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://gitea.kota-app.com/KOTA/kota-ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

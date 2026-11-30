@@ -1,0 +1,95 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Połącz z KOTA",
+        "description": "Home Assistant będzie wysyłał do KOTA odczyty z wybranych pomieszczeń. Zostaw adres bez zmian, chyba że otrzymałeś inny.",
+        "data": {
+          "base_url": "Adres serwera KOTA"
+        }
+      },
+      "pair": {
+        "title": "Wpisz ten kod w aplikacji KOTA",
+        "description": "Otwórz aplikację KOTA, przejdź do Home Assistant i wpisz:\n\n## {code}\n\nKod jest ważny dziesięć minut. Ta strona przejdzie dalej sama, gdy go wpiszesz."
+      },
+      "pair_failed": {
+        "title": "Parowanie nie zostało ukończone",
+        "description": "Kod nie został wpisany na czas albo serwer go odrzucił ({error}). Wybierz Zatwierdź, aby otrzymać nowy kod."
+      },
+      "rooms": {
+        "title": "Które pomieszczenia ma widzieć KOTA?",
+        "description": "Wskaż obszary Home Assistant dla każdego rodzaju pomieszczenia. Czujniki temperatury, wilgotności, CO2, pyłów, LZO, światła i ciśnienia z tych obszarów będą wysyłane do KOTA; pozostałe zostaną pominięte. Pomieszczenia, które nie są obszarami, możesz dodać później na stronie integracji."
+      },
+      "reauth_confirm": {
+        "title": "Sparuj ponownie z KOTA",
+        "description": "KOTA nie akceptuje już tej instalacji - zwykle dlatego, że została usunięta w aplikacji KOTA. Wybierz Zatwierdź, aby otrzymać nowy kod parowania. Twoje pomieszczenia zostaną zachowane."
+      }
+    },
+    "progress": {
+      "wait_for_link": "Czekam na wpisanie kodu w aplikacji KOTA..."
+    },
+    "error": {
+      "cannot_connect": "Nie udało się połączyć z serwerem KOTA. Sprawdź adres i połączenie internetowe tego urządzenia."
+    },
+    "abort": {
+      "already_configured": "Ta instalacja KOTA jest już tutaj skonfigurowana.",
+      "reauth_successful": "Sparowano ponownie. Odczyty są wysyłane tak jak wcześniej."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ustawienia KOTA",
+        "description": "Zmień, które obszary są raportowane i jak często wysyłane są odczyty.",
+        "data": {
+          "flush_interval": "Sekundy między wysyłkami"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "title": "Własne pomieszczenie",
+      "step": {
+        "room": {
+          "title": "Dodaj pomieszczenie",
+          "description": "Pomieszczenie zbudowane z pojedynczych czujników zamiast z obszaru Home Assistant. Wskazane tutaj czujniki raportują dla tego pomieszczenia i są pomijane w pomieszczeniu wynikającym z obszaru.",
+          "data": {
+            "name": "Nazwa pomieszczenia",
+            "room_type": "Rodzaj pomieszczenia",
+            "entities": "Czujniki"
+          }
+        },
+        "reconfigure": {
+          "title": "Edytuj pomieszczenie",
+          "data": {
+            "name": "Nazwa pomieszczenia",
+            "room_type": "Rodzaj pomieszczenia",
+            "entities": "Czujniki"
+          }
+        }
+      },
+      "initiate_flow": {
+        "user": "Dodaj własne pomieszczenie"
+      },
+      "entry_type": "Pomieszczenie"
+    }
+  },
+  "selector": {
+    "room_type": {
+      "options": {
+        "hallway": "Przedpokój",
+        "living_room": "Salon",
+        "kitchen": "Kuchnia",
+        "bathroom": "Łazienka",
+        "wc": "Toaleta",
+        "bedroom": "Sypialnia",
+        "childs_room_infant": "Pokój dziecka (niemowlę)",
+        "childs_room": "Pokój dziecka",
+        "teens_room": "Pokój nastolatka",
+        "home_office": "Biuro domowe",
+        "other": "Inne"
+      }
+    }
+  }
+}
