@@ -1,0 +1,286 @@
+"""The readings the backend sends back, and the entities they become.
+
+Covers the three things §10.1 is specific about: the flush is the transport
+both ways (so an empty buffer still posts), entities exist only for rooms that
+actually have a Sensor Box, and an entity this integration created can never
+be uploaded back - the loop hazard.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar, entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.kota_ha.const import (
+    CONF_AREAS,
+    CONF_BASE_URL,
+    CONF_FLUSH_INTERVAL,
+    CONF_INSTALLATION_ID,
+    CONF_ROOM_LINKS,
+    CONF_TOKEN,
+    DOMAIN,
+)
+
+BEDROOM_READINGS = [
+    {
+        "room_key": "bedroom",
+        # noise is reported; cct is not, so no colour-temperature entity
+        # should be created for this room.
+        "readings": {"temperature": 21.4, "humidity": 44.0, "noise": 31.0},
+    }
+]
+
+
+def _entry(hass: HomeAssistant, areas: dict[str, str] | None = None) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="inst-1",
+        data={
+            CONF_BASE_URL: "https://example.invalid",
+            CONF_INSTALLATION_ID: "inst-1",
+            CONF_TOKEN: "token",
+            CONF_AREAS: areas or {},
+            CONF_ROOM_LINKS: {},
+        },
+        options={CONF_FLUSH_INTERVAL: 30},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _setup(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    *,
+    readings: list[dict] | None = None,
+    ingest: dict | None = None,
+):
+    """Set the entry up with the network stubbed out."""
+    readings_mock = AsyncMock(return_value=readings if readings is not None else [])
+    ingest_mock = AsyncMock(return_value=ingest or {"accepted": 0, "rooms": []})
+    with (
+        patch(
+            "custom_components.kota_ha.api.KotaApiClient.readings", readings_mock
+        ),
+        patch("custom_components.kota_ha.api.KotaApiClient.ingest", ingest_mock),
+        patch(
+            "custom_components.kota_ha.api.KotaApiClient.put_rooms",
+            AsyncMock(return_value=[]),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return readings_mock, ingest_mock
+
+
+async def test_entities_are_created_from_the_startup_fetch(hass: HomeAssistant):
+    """Entities exist from the first moment, not an interval later."""
+    entry = _entry(hass)
+    readings_mock, _ = await _setup(hass, entry, readings=BEDROOM_READINGS)
+
+    assert readings_mock.called, "the startup fetch must happen before the platform loads"
+    assert hass.states.get("sensor.bedroom_temperature") is not None
+    assert hass.states.get("sensor.bedroom_temperature").state == "21.4"
+    assert hass.states.get("sensor.bedroom_humidity").state == "44.0"
+    assert hass.states.get("sensor.bedroom_noise").state == "31.0"
+
+
+async def test_no_entity_for_a_parameter_the_room_does_not_report(
+    hass: HomeAssistant,
+):
+    """A box that does not measure colour temperature should not leave a
+    permanently unavailable sensor behind."""
+    entry = _entry(hass)
+    await _setup(hass, entry, readings=BEDROOM_READINGS)
+
+    assert hass.states.get("sensor.bedroom_colour_temperature") is None
+    assert hass.states.get("sensor.bedroom_co2") is None
+
+
+async def test_no_entities_for_a_room_with_no_box(hass: HomeAssistant):
+    """Only the Sensor Box side is surfaced, so a room the backend reports
+    nothing for gets nothing - rather than entities mirroring Home
+    Assistant's own sensors back."""
+    entry = _entry(hass)
+    await _setup(hass, entry, readings=[])
+
+    assert [s for s in hass.states.async_entity_ids("sensor")] == []
+
+
+async def test_flush_posts_even_with_an_empty_buffer(hass: HomeAssistant):
+    """The empty batch is the heartbeat.
+
+    POST /ha/ingest is how readings come back, so skipping the flush when
+    there is nothing to upload would leave a quiet house never updating.
+    """
+    entry = _entry(hass)
+    _, ingest_mock = await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    assert collector.buffered == 0
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value={"accepted": 0, "rooms": BEDROOM_READINGS}),
+    ) as flush_ingest:
+        await collector.async_flush()
+
+    flush_ingest.assert_awaited_once_with([])
+    # And the response's readings were taken up.
+    assert collector.room_readings["bedroom"]["temperature"] == 21.4
+
+
+async def test_readings_from_a_flush_create_entities_later(hass: HomeAssistant):
+    """A box assigned to a room after setup still shows up.
+
+    Rooms arrive over time, so the platform keeps listening rather than
+    creating everything once.
+    """
+    entry = _entry(hass)
+    await _setup(hass, entry, readings=[])
+    assert hass.states.get("sensor.bedroom_temperature") is None
+
+    collector = entry.runtime_data
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value={"accepted": 0, "rooms": BEDROOM_READINGS}),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bedroom_temperature").state == "21.4"
+
+
+async def test_a_room_dropping_out_makes_its_entities_unavailable(
+    hass: HomeAssistant,
+):
+    """Showing the last value indefinitely would be worse than saying
+    nothing: the user would act on a reading that is no longer true."""
+    entry = _entry(hass)
+    await _setup(hass, entry, readings=BEDROOM_READINGS)
+    collector = entry.runtime_data
+
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value={"accepted": 0, "rooms": []}),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bedroom_temperature").state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "rooms",
+    [
+        "not a list",
+        [{"room_key": "bedroom"}],
+        [{"readings": {"temperature": 1}}],
+        [{"room_key": 5, "readings": {}}],
+        ["nonsense"],
+        None,
+    ],
+)
+async def test_malformed_readings_are_ignored(hass: HomeAssistant, rooms):
+    """A shape change must not take the integration down mid-flush."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value={"accepted": 0, "rooms": rooms}),
+    ):
+        await collector.async_flush()
+
+    assert collector.room_readings == {} or "bedroom" not in collector.room_readings
+
+
+async def test_our_own_entities_are_never_uploaded(hass: HomeAssistant):
+    """The loop hazard.
+
+    A Sensor Box reading surfaced into Home Assistant must never be
+    re-ingested as if it were an HA sensor, or the room's data feeds back on
+    itself and doubles. Excluded by config_entry_id, so renaming the entity
+    cannot defeat it.
+    """
+    area_registry = ar.async_get(hass)
+    bedroom = area_registry.async_create("Bedroom")
+
+    entry = _entry(hass, areas={bedroom.id: "bedroom"})
+    await _setup(hass, entry, readings=BEDROOM_READINGS)
+
+    # Found through the registry rather than by guessing an entity_id: the
+    # generated id depends on the device and area names, and the guard works
+    # on config_entry_id anyway, so that is what the test should follow.
+    entity_registry = er.async_get(hass)
+    ours = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    assert ours, "the platform should have created entities for the room"
+    target = ours[0].entity_id
+
+    # Put our own entity in the mapped area, which is the situation that
+    # would otherwise loop.
+    entity_registry.async_update_entity(target, area_id=bedroom.id)
+    await hass.async_block_till_done()
+
+    collector = entry.runtime_data
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.put_rooms",
+        AsyncMock(return_value=[]),
+    ):
+        await collector.async_resolve(push_rooms=False)
+    assert target not in collector.tracked
+
+    # Renaming it does not change that: the guard is not a name convention.
+    renamed = "sensor.totally_innocent"
+    entity_registry.async_update_entity(target, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.put_rooms",
+        AsyncMock(return_value=[]),
+    ):
+        await collector.async_resolve(push_rooms=False)
+    assert renamed not in collector.tracked
+
+
+async def test_a_foreign_sensor_in_the_same_area_is_still_uploaded(
+    hass: HomeAssistant,
+):
+    """The guard must exclude only our own entities.
+
+    If it over-matched, a user's real sensor in a mapped area would stop
+    being reported and the integration would quietly do nothing.
+    """
+    area_registry = ar.async_get(hass)
+    bedroom = area_registry.async_create("Bedroom")
+    entry = _entry(hass, areas={bedroom.id: "bedroom"})
+    await _setup(hass, entry, readings=BEDROOM_READINGS)
+
+    entity_registry = er.async_get(hass)
+    foreign = entity_registry.async_get_or_create(
+        "sensor",
+        "demo",
+        "their_thermometer",
+        suggested_object_id="their_thermometer",
+        original_device_class="temperature",
+        unit_of_measurement="°C",
+    )
+    entity_registry.async_update_entity(foreign.entity_id, area_id=bedroom.id)
+    hass.states.async_set(
+        foreign.entity_id,
+        "20.5",
+        {"device_class": "temperature", "unit_of_measurement": "°C"},
+    )
+    await hass.async_block_till_done()
+
+    collector = entry.runtime_data
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.put_rooms",
+        AsyncMock(return_value=[]),
+    ):
+        await collector.async_resolve(push_rooms=False)
+
+    assert foreign.entity_id in collector.tracked

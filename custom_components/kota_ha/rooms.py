@@ -132,6 +132,18 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
         resolution.rooms[room_key] = name
         resolution.room_types[room_key] = room_type
         for entity_id in subentry.data.get("entities", []):
+            # Same loop guard as _consider, because a custom room names its
+            # entities explicitly and nothing stops a user picking one of
+            # ours from the entity picker.
+            named = entity_registry.async_get(entity_id)
+            if named is not None and named.config_entry_id == entry.entry_id:
+                _LOGGER.debug(
+                    "Ignoring %s in a custom room: it is one of our own "
+                    "entities, and uploading it would feed the room's data "
+                    "back on itself",
+                    entity_id,
+                )
+                continue
             tracked = _build(hass, entity_registry, entity_id, room_key, room_type)
             if tracked is None:
                 resolution.skipped.append(entity_id)
@@ -162,7 +174,14 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
 
         for entity in er.async_entries_for_area(entity_registry, area_id):
             _consider(
-                hass, resolution, claimed, entity, room_key, room_type, entity_registry
+                hass,
+                resolution,
+                claimed,
+                entity,
+                room_key,
+                room_type,
+                entity_registry,
+                entry.entry_id,
             )
         # Entities that inherit the area from their device rather than
         # carrying it themselves.
@@ -180,6 +199,7 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
                     room_key,
                     room_type,
                     entity_registry,
+                    entry.entry_id,
                 )
 
     return resolution
@@ -193,10 +213,20 @@ def _consider(
     room_key: str,
     room_type: str,
     entity_registry: er.EntityRegistry,
+    entry_id: str,
 ) -> None:
     if entity.entity_id in claimed or entity.entity_id in resolution.entities:
         return
     if entity.domain != "sensor" or entity.disabled:
+        return
+    # Never report an entity this integration created itself. Those carry
+    # Sensor Box readings surfaced back into Home Assistant, so uploading
+    # them would feed a room's own data back in and double it.
+    #
+    # Filtered on config_entry_id rather than a name or unique_id convention:
+    # a user can rename an entity or its entity_id, and a convention that can
+    # be edited away is not a loop guard.
+    if entity.config_entry_id == entry_id:
         return
     tracked = _build(hass, entity_registry, entity.entity_id, room_key, room_type)
     if tracked is None:

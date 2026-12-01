@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .api import KotaApiClient
@@ -20,6 +21,11 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Sensor Box readings surfaced back into Home Assistant. Entities created by
+# this platform are excluded from room resolution by config_entry_id, so a
+# room's own data can never be uploaded back to the backend - see rooms.py.
+PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 type KotaConfigEntry = ConfigEntry[Collector]
 
@@ -43,16 +49,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: KotaConfigEntry) -> bool
     entry.runtime_data = collector
     await collector.async_start()
 
+    # Fetch the Sensor Box readings once before the platform loads, so its
+    # entities exist from the first moment rather than appearing an interval
+    # later. After this the ingest response keeps them fresh - there is no
+    # polling loop, which would collide with the rate limit.
+    await collector.async_fetch_room_readings()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: KotaConfigEntry) -> bool:
     """Stop collecting, flushing whatever is buffered first."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     collector: Collector | None = getattr(entry, "runtime_data", None)
     if collector is not None:
         await collector.async_stop()
-    return True
+    return unloaded
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: KotaConfigEntry) -> None:

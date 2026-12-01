@@ -161,6 +161,15 @@ class KotaApiClient:
         """
         return await self._request("POST", "/ha/rooms", json=rooms)
 
+    async def readings(self) -> list[dict[str, Any]]:
+        """Current Sensor Box readings per room.
+
+        Only for the first fetch at startup and after a reconfigure - the
+        ingest response carries these the rest of the time. Polling this on a
+        timer would collide with the rate limit.
+        """
+        return await self._request("GET", "/ha/readings")
+
     async def ingest(self, records: list[dict[str, Any]]) -> dict[str, Any]:
         """Send a batch of readings.
 

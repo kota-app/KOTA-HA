@@ -50,6 +50,29 @@ added afterwards from the integration page as custom rooms, built from
 individual sensors. A sensor named in a custom room is left out of its area's
 room, so no reading is counted twice.
 
+## What it shows
+
+If a Sensor Box is assigned to the same KOTA room as one of your areas, its
+readings come back as Home Assistant sensors - one per room and parameter,
+grouped as a device named after the room. That is the point of linking an area
+to a KOTA room in step 4.
+
+**Only the Sensor Box side comes back.** Home Assistant's own sensors are not
+handed back to it under a second name, so a room with no box in it gets no
+entities, and nothing you already have is duplicated. An entity goes
+unavailable when the backend stops reporting its room - the box went offline
+or was moved - because showing the last value indefinitely would mean acting
+on a reading that is no longer true.
+
+These entities are never uploaded back. They are excluded from the areas this
+integration reads by their config entry, not by a naming convention, so
+renaming one cannot cause a room's data to feed back on itself and double.
+
+There is no extra polling. The readings arrive in the reply to each upload, so
+one request carries data both ways and the request budget is unchanged. One
+consequence worth knowing: the integration now uploads on every interval even
+when it has nothing to send, because that reply is how it receives.
+
 ## How often it sends
 
 Every 30 seconds by default, as one batch rather than one request per reading.

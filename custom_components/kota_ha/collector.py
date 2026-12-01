@@ -16,7 +16,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -65,6 +71,11 @@ class Collector:
         self.flush_interval = flush_interval
 
         self._buffer: deque[dict[str, Any]] = deque(maxlen=BUFFER_CAP)
+        # room_key -> parameter -> value, as last reported by the backend.
+        # Only Sensor Box data: Home Assistant's own sensors are not sent
+        # back, so these never feed on themselves.
+        self.room_readings: dict[str, dict[str, float | None]] = {}
+        self._readings_listeners: list[CALLBACK_TYPE] = []
         self._resolution = Resolution()
         self._unsub_states = None
         self._unsub_timer = None
@@ -257,11 +268,16 @@ class Collector:
             # exactly the conditions the rate limit cares about.
             return
         async with self._flush_lock:
-            if not self._buffer:
-                self._backoff = 0
-                return
-
-            batch = [self._buffer.popleft() for _ in range(min(MAX_BATCH, len(self._buffer)))]
+            # An empty batch is still sent. POST /ha/ingest answers with the
+            # Sensor Box readings for this installation's rooms, so the flush
+            # is the transport both ways - skipping it when there is nothing
+            # to upload would leave a quiet house never receiving updates.
+            # One request per interval either way, so the rate budget is
+            # unchanged.
+            batch = [
+                self._buffer.popleft()
+                for _ in range(min(MAX_BATCH, len(self._buffer)))
+            ]
             try:
                 result = await self.client.ingest(batch)
             except KotaAuthError as err:
@@ -306,6 +322,8 @@ class Collector:
             self.sent += len(batch)
             self._backoff = 0
             self.last_error = None
+            if isinstance(result, dict):
+                self._store_room_readings(result.get("rooms"))
             accepted = result.get("accepted") if isinstance(result, dict) else None
             if accepted is not None and accepted != len(batch):
                 # The contract says all-or-nothing, so this cannot happen -
@@ -315,6 +333,59 @@ class Collector:
                     len(batch),
                     accepted,
                 )
+
+    def _store_room_readings(self, rooms: Any) -> None:
+        """Keep the Sensor Box readings the backend just sent back.
+
+        Replaces rather than merges: the backend sends the full current
+        picture, and a room that has dropped out of it no longer has a box
+        reporting, which the entities should reflect rather than keep showing
+        a stale value for.
+        """
+        if not isinstance(rooms, list):
+            return
+        readings: dict[str, dict[str, float | None]] = {}
+        for room in rooms:
+            if not isinstance(room, dict):
+                continue
+            room_key = room.get("room_key")
+            values = room.get("readings")
+            if isinstance(room_key, str) and isinstance(values, dict):
+                readings[room_key] = values
+        self.room_readings = readings
+        for listener in list(self._readings_listeners):
+            listener()
+
+    @callback
+    def async_add_readings_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call `listener` whenever fresh Sensor Box readings arrive.
+
+        Used by the sensor platform instead of a DataUpdateCoordinator: a
+        coordinator would poll, and a second polling loop would collide with
+        the rate limit - the flush already spends half the hourly budget.
+        """
+        self._readings_listeners.append(listener)
+
+        @callback
+        def _remove() -> None:
+            if listener in self._readings_listeners:
+                self._readings_listeners.remove(listener)
+
+        return _remove
+
+    async def async_fetch_room_readings(self) -> None:
+        """Fetch readings once, for startup and after a reconfigure.
+
+        Entities populate before the first flush instead of showing as
+        unavailable for an interval. Infrequent, so no threat to the budget -
+        and deliberately not on a timer.
+        """
+        try:
+            rooms = await self.client.readings()
+        except Exception as err:  # noqa: BLE001 - the flush will fill this in
+            _LOGGER.debug("Could not fetch initial room readings: %s", err)
+            return
+        self._store_room_readings(rooms)
 
     def _requeue(self, batch: list[dict[str, Any]]) -> None:
         """Put an unsent batch back at the front, oldest first."""
