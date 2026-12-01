@@ -73,6 +73,49 @@ one request carries data both ways and the request budget is unchanged. One
 consequence worth knowing: the integration now uploads on every interval even
 when it has nothing to send, because that reply is how it receives.
 
+## Recommendations
+
+Every room recommendation KOTA produces is fired as a `kota_recommendation`
+event, always, with no configuration. Automate on it with standard Home
+Assistant tooling - the event carries `id`, `room`, `room_type`, `parameter`,
+`priority`, `status`, `title` and `message`. A recommendation fires once when
+it appears, not on every upload, and fires again if it clears and later
+returns.
+
+Only **room** recommendations are sent. Anything derived from your biometrics
+stays out of Home Assistant: those belong in the app, not in your logbook and
+automations.
+
+Some recommendations are `priority: action` - they drive automation and never
+appear on your phone, so KOTA can ask for ventilation without nagging you.
+They arrive here like any other event.
+
+### Letting KOTA act
+
+Optional, off by default, and configured in the integration's options. You map
+an action - lower the temperature, increase ventilation, dim the lights, raise
+humidity - onto **a script or scene you wrote**. KOTA runs it; what the action
+actually means stays your decision, and KOTA never writes a value to your
+heating.
+
+Four things gate it, and none are optional:
+
+- **Nothing acts until you map it.** Every action is off until you choose a
+  script for it.
+- **Only rules marked safe to automate.** That flag lives in KOTA's own
+  recommendation catalog and defaults to off. The infant overheating alert is
+  deliberately not marked and always stays advisory - adjusting a baby's room
+  on a sensor reading is a different risk class from dimming a lamp, and KOTA
+  is not a safety device.
+- **No repeat for 30 minutes.** An action must not re-fire while its own
+  effect is still settling, or a thermostat oscillates.
+- **At most 8 times a day** per action, as a backstop if a recommendation
+  flaps.
+
+Heating, cooling and humidifying spend your money; the options screen says so
+before you opt in. Every run is logged by Home Assistant, so you can see what
+KOTA did and when.
+
 ## How often it sends
 
 Every 30 seconds by default, as one batch rather than one request per reading.

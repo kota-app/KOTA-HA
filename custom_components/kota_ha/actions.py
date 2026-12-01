@@ -1,0 +1,176 @@
+"""Executing a recommendation, when the user has opted in.
+
+Layer two of D7. Layer one - firing `kota_recommendation` events - happens
+unconditionally in the collector and needs none of this; everything here is
+about *acting* on someone's home, so it is gated hard:
+
+- **Opt-in per action type, default off.** An action type with no mapped
+  target does nothing. Nothing acts on a user's home until they say so.
+- **The recommendation must be marked automatable** in KOTA's own catalog.
+  That flag defaults to false, so a rule is advisory unless deliberately
+  opted in upstream - MP17 (infant overheating) is specifically not marked,
+  because adjusting a baby's room on a sensor reading is a different risk
+  class from dimming a lamp.
+- **Hysteresis**, so an action cannot re-fire while its own effect is still
+  settling. The room is still warm because the cooling has not taken effect
+  yet; that is not a reason to ask again.
+- **A daily cap** per action type, as a backstop if a recommendation flaps.
+
+The target is a **script or scene the user wrote**, not an arbitrary service
+call with parameters we invent. That is a deliberate narrowing: deciding
+*what* 'lower the temperature' means - which thermostat, to what setpoint -
+belongs to the person who owns the house and already expresses it in Home
+Assistant. It also keeps the blast radius of a bug to "ran your script"
+rather than "wrote a value to your heating".
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    ACTION_DAILY_CAP,
+    ACTION_MIN_INTERVAL_SECONDS,
+    CONF_ACTIONS,
+    PARAMETER_TO_ACTION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def action_for(recommendation: dict[str, Any]) -> str | None:
+    """The action type a recommendation drives, or None.
+
+    Prefers an explicit `action` from the backend if one ever appears, and
+    otherwise derives it from the parameter. An unrecognised parameter yields
+    None and the recommendation stays advisory.
+    """
+    explicit = recommendation.get("action")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    parameter = recommendation.get("parameter")
+    if not isinstance(parameter, str):
+        return None
+    return PARAMETER_TO_ACTION.get(parameter)
+
+
+class ActionRunner:
+    """Decides whether a recommendation may act, and runs it if so."""
+
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        self.hass = hass
+        self.entry = entry
+        # action type -> when it last ran, for hysteresis.
+        self._last_run: dict[str, datetime] = {}
+        # action type -> (date, count), for the daily cap.
+        self._today: dict[str, tuple[Any, int]] = {}
+
+    @property
+    def _targets(self) -> dict[str, str]:
+        """The user's mapping. Empty until they configure one."""
+        mapping = self.entry.options.get(CONF_ACTIONS)
+        return mapping if isinstance(mapping, dict) else {}
+
+    async def async_consider(self, recommendation: dict[str, Any]) -> None:
+        """Run the mapped script for this recommendation, if everything
+        allows it. Every rejection is debug-logged with its reason, because
+        "why did nothing happen" is otherwise unanswerable.
+        """
+        rec_id = recommendation.get("id", "?")
+
+        # The upstream catalog's own judgement comes first. Checked before
+        # the user's mapping so that a rule which must stay advisory cannot
+        # be automated by any amount of local configuration.
+        if recommendation.get("automatable") is not True:
+            _LOGGER.debug("%s is not automatable, so it stays advisory", rec_id)
+            return
+
+        action = action_for(recommendation)
+        if action is None:
+            _LOGGER.debug("%s drives no known action type", rec_id)
+            return
+
+        target = self._targets.get(action)
+        if not target:
+            _LOGGER.debug(
+                "%s wants %s but nothing is mapped to it, so nothing runs",
+                rec_id,
+                action,
+            )
+            return
+
+        now = dt_util.utcnow()
+        if not self._hysteresis_allows(action, now):
+            return
+        if not self._cap_allows(action, now):
+            return
+
+        domain = target.split(".", 1)[0]
+        if domain not in ("script", "scene"):
+            # The options flow only offers scripts and scenes, so this means
+            # a hand-edited entry. Refused rather than called: the point of
+            # the narrowing is that KOTA never calls a service with
+            # parameters it invented.
+            _LOGGER.warning(
+                "Refusing to run %s for %s: only a script or scene can be an "
+                "action target",
+                target,
+                action,
+            )
+            return
+
+        self._last_run[action] = now
+        self._record_run(action, now)
+        _LOGGER.info(
+            "Running %s for KOTA recommendation %s (%s)", target, rec_id, action
+        )
+        try:
+            await self.hass.services.async_call(
+                domain,
+                "turn_on",
+                {"entity_id": target},
+                blocking=False,
+            )
+        except Exception as err:  # noqa: BLE001 - logged; a failed action is
+            # not worth taking the flush down for, and the next recommendation
+            # will try again once hysteresis has passed.
+            _LOGGER.error("Could not run %s for %s: %s", target, action, err)
+
+    def _hysteresis_allows(self, action: str, now: datetime) -> bool:
+        last = self._last_run.get(action)
+        if last is None:
+            return True
+        if now - last >= timedelta(seconds=ACTION_MIN_INTERVAL_SECONDS):
+            return True
+        _LOGGER.debug(
+            "Skipping %s: it ran %ds ago and its effect may still be settling",
+            action,
+            int((now - last).total_seconds()),
+        )
+        return False
+
+    def _cap_allows(self, action: str, now: datetime) -> bool:
+        day, count = self._today.get(action, (now.date(), 0))
+        if day != now.date():
+            return True
+        if count < ACTION_DAILY_CAP:
+            return True
+        _LOGGER.warning(
+            "Not running %s again today: it has already run %d times, which is "
+            "the daily cap",
+            action,
+            count,
+        )
+        return False
+
+    def _record_run(self, action: str, now: datetime) -> None:
+        day, count = self._today.get(action, (now.date(), 0))
+        self._today[action] = (
+            now.date(),
+            count + 1 if day == now.date() else 1,
+        )

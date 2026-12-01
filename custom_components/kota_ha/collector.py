@@ -31,6 +31,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
+from .actions import ActionRunner
 from .api import (
     KotaApiClient,
     KotaAuthError,
@@ -39,6 +40,7 @@ from .api import (
     KotaServerError,
 )
 from .const import (
+    EVENT_RECOMMENDATION,
     BACKOFF_JITTER,
     BACKOFF_MAX,
     BACKOFF_START,
@@ -76,6 +78,12 @@ class Collector:
         # back, so these never feed on themselves.
         self.room_readings: dict[str, dict[str, float | None]] = {}
         self._readings_listeners: list[CALLBACK_TYPE] = []
+        # Recommendation ids already fired as events, so the same one is not
+        # re-fired on every flush. The backend re-sends them from cache.
+        self._fired_recommendations: set[str] = set()
+        # Layer two of D7. Does nothing until the user maps an action type to
+        # a script, which is the default state.
+        self.actions = ActionRunner(hass, entry)
         self._resolution = Resolution()
         self._unsub_states = None
         self._unsub_timer = None
@@ -324,6 +332,7 @@ class Collector:
             self.last_error = None
             if isinstance(result, dict):
                 self._store_room_readings(result.get("rooms"))
+                self._fire_recommendations(result.get("recommendations"))
             accepted = result.get("accepted") if isinstance(result, dict) else None
             if accepted is not None and accepted != len(batch):
                 # The contract says all-or-nothing, so this cannot happen -
@@ -333,6 +342,54 @@ class Collector:
                     len(batch),
                     accepted,
                 )
+
+    def _fire_recommendations(self, recommendations: Any) -> None:
+        """Fire a `kota_recommendation` event per new room recommendation.
+
+        Only ones not already seen: the backend serves these from a cache
+        that outlives a flush, so the same recommendation comes back on every
+        upload until it changes. Re-firing it each time would make any
+        automation built on these run every interval.
+
+        Tracked by id, and forgotten once the backend stops sending it, so a
+        recommendation that clears and later returns fires again - which is
+        the behaviour an automation wants.
+        """
+        if not isinstance(recommendations, list):
+            return
+
+        current: dict[str, dict[str, Any]] = {}
+        for item in recommendations:
+            if not isinstance(item, dict):
+                continue
+            rec_id = item.get("id")
+            if isinstance(rec_id, str):
+                current[rec_id] = item
+
+        for rec_id, item in current.items():
+            if rec_id in self._fired_recommendations:
+                continue
+            # Acting is considered only for genuinely new recommendations,
+            # for the same reason the event is only fired once: the backend
+            # re-sends them from cache every flush.
+            self.hass.async_create_task(self.actions.async_consider(item))
+            self.hass.bus.async_fire(
+                EVENT_RECOMMENDATION,
+                {
+                    "id": rec_id,
+                    "room": item.get("room"),
+                    "room_type": item.get("room_type"),
+                    "parameter": item.get("parameter"),
+                    "priority": item.get("priority"),
+                    "status": item.get("status"),
+                    "title": item.get("title"),
+                    "message": item.get("message"),
+                    # Present once the catalog carries action types; absent
+                    # until then rather than invented here.
+                    "action": item.get("action"),
+                },
+            )
+        self._fired_recommendations = set(current)
 
     def _store_room_readings(self, rooms: Any) -> None:
         """Keep the Sensor Box readings the backend just sent back.

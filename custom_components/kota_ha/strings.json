@@ -52,6 +52,16 @@
       "link_rooms": {
         "title": "Which KOTA room is each area?",
         "description": "KOTA keeps its own rooms, so a Sensor Box and the Home Assistant sensors standing in the same place can be one room. Pick an existing KOTA room for each area, or leave it on \"Create a new room\" and one will be made for it. You can change this later from the integration's options."
+      },
+      "actions": {
+        "title": "Let KOTA act?",
+        "description": "KOTA can run one of your scripts or scenes when a recommendation calls for it. Every action below is **off** until you pick something for it, and only rules KOTA marks as safe to automate are ever run — the infant overheating alert always stays advisory.\n\nYou choose a script or scene rather than a device, so what \"lower the temperature\" means stays your decision.\n\n**This spends your money.** Heating, cooling and humidifying all cost something to run. An action will not repeat for 30 minutes after it fires, and runs at most 8 times a day.",
+        "data": {
+          "action_lower_temperature": "Lower the temperature",
+          "action_increase_ventilation": "Increase ventilation",
+          "action_dim_lights": "Dim the lights",
+          "action_raise_humidity": "Raise humidity"
+        }
       }
     }
   },

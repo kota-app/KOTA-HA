@@ -52,6 +52,16 @@
       "link_rooms": {
         "title": "Który pokój KOTA to każdy obszar?",
         "description": "KOTA prowadzi własne pomieszczenia, żeby Sensor Box i czujniki Home Assistanta stojące w tym samym miejscu mogły być jednym pomieszczeniem. Wybierz istniejące pomieszczenie KOTA dla każdego obszaru albo zostaw „Utwórz nowe pomieszczenie” i zostanie ono utworzone. Możesz to później zmienić w opcjach integracji."
+      },
+      "actions": {
+        "title": "Pozwolić KOTA działać?",
+        "description": "KOTA może uruchomić Twój skrypt albo scenę, gdy rekomendacja tego wymaga. Każda akcja poniżej jest **wyłączona**, dopóki czegoś dla niej nie wybierzesz, i uruchamiane są tylko reguły, które KOTA oznacza jako bezpieczne do automatyzacji — alert o przegrzaniu pokoju niemowlęcia zawsze pozostaje tylko informacją.\n\nWybierasz skrypt albo scenę, a nie urządzenie, więc to, co znaczy „obniż temperaturę”, pozostaje Twoją decyzją.\n\n**To kosztuje.** Ogrzewanie, chłodzenie i nawilżanie zużywają energię. Akcja nie powtórzy się przez 30 minut i uruchamia się najwyżej 8 razy dziennie.",
+        "data": {
+          "action_lower_temperature": "Obniż temperaturę",
+          "action_increase_ventilation": "Zwiększ wentylację",
+          "action_dim_lights": "Przygaś światło",
+          "action_raise_humidity": "Podnieś wilgotność"
+        }
       }
     }
   },

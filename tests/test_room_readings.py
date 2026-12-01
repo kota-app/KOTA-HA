@@ -13,7 +13,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+)
 
 from custom_components.kota_ha.const import (
     CONF_AREAS,
@@ -23,6 +26,7 @@ from custom_components.kota_ha.const import (
     CONF_ROOM_LINKS,
     CONF_TOKEN,
     DOMAIN,
+    EVENT_RECOMMENDATION,
 )
 
 BEDROOM_READINGS = [
@@ -284,3 +288,151 @@ async def test_a_foreign_sensor_in_the_same_area_is_still_uploaded(
         await collector.async_resolve(push_rooms=False)
 
     assert foreign.entity_id in collector.tracked
+
+
+async def test_a_recommendation_is_fired_as_an_event(hass: HomeAssistant):
+    """Layer one of D7: every room recommendation becomes an event users can
+    automate on with standard Home Assistant tooling."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(
+            return_value={
+                "accepted": 0,
+                "rooms": [],
+                "recommendations": [
+                    {
+                        "id": "MP02",
+                        "room": "home_living_room",
+                        "parameter": "CO2",
+                        "priority": "high",
+                        "status": "bad",
+                        "title": "Heavy air",
+                        "message": "Open a window.",
+                    }
+                ],
+            }
+        ),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["id"] == "MP02"
+    assert events[0].data["priority"] == "high"
+    assert events[0].data["room"] == "home_living_room"
+
+
+async def test_the_same_recommendation_is_not_re_fired_every_flush(
+    hass: HomeAssistant,
+):
+    """The backend serves these from a cache that outlives a flush, so the
+    same one comes back on every upload. Re-firing would make any automation
+    built on it run every interval."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+    payload = {
+        "accepted": 0,
+        "rooms": [],
+        "recommendations": [{"id": "MP02", "priority": "high"}],
+    }
+
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value=payload),
+    ):
+        await collector.async_flush()
+        await collector.async_flush()
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert len(events) == 1
+
+
+async def test_a_recommendation_that_clears_and_returns_fires_again(
+    hass: HomeAssistant,
+):
+    """Which is what an automation wants: the condition genuinely recurred."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+    with_rec = {
+        "accepted": 0,
+        "rooms": [],
+        "recommendations": [{"id": "MP02", "priority": "high"}],
+    }
+    without = {"accepted": 0, "rooms": [], "recommendations": []}
+
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    for payload in (with_rec, without, with_rec):
+        with patch(
+            "custom_components.kota_ha.api.KotaApiClient.ingest",
+            AsyncMock(return_value=payload),
+        ):
+            await collector.async_flush()
+    await hass.async_block_till_done()
+
+    assert len(events) == 2
+
+
+async def test_an_action_class_recommendation_is_fired_like_any_other(
+    hass: HomeAssistant,
+):
+    """D8: the action class drives automation and never reaches the phone,
+    so this channel is the only place it appears."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(
+            return_value={
+                "accepted": 0,
+                "rooms": [],
+                "recommendations": [
+                    {"id": "MPA01", "priority": "action", "parameter": "CO2"}
+                ],
+            }
+        ),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["priority"] == "action"
+
+
+@pytest.mark.parametrize(
+    "recommendations",
+    ["nope", None, [{"no_id": 1}], ["string"], [None]],
+)
+async def test_malformed_recommendations_fire_nothing(
+    hass: HomeAssistant, recommendations
+):
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(
+            return_value={
+                "accepted": 0,
+                "rooms": [],
+                "recommendations": recommendations,
+            }
+        ),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    assert events == []

@@ -32,6 +32,8 @@ from homeassistant.helpers.selector import (
 from .api import KotaApiClient, KotaApiError
 from .qr import async_create_qr, async_release_qr
 from .const import (
+    ACTION_TYPES,
+    CONF_ACTIONS,
     CONF_AREAS,
     CONF_BASE_URL,
     CONF_FLUSH_INTERVAL,
@@ -495,17 +497,13 @@ class KotaHaOptionsFlow(OptionsFlow):
                     CONF_ROOM_LINKS: _links_from_input(user_input, self._areas),
                 },
             )
-            return self.async_create_entry(
-                data={CONF_FLUSH_INTERVAL: self._flush_interval}
-            )
+            return await self.async_step_actions()
 
         rooms = await self._fetch_available_rooms()
         if not self._areas or not rooms:
             # Nothing to link to, so do not show an empty picker. Existing
             # links are left exactly as they were.
-            return self.async_create_entry(
-                data={CONF_FLUSH_INTERVAL: self._flush_interval}
-            )
+            return await self.async_step_actions()
 
         return self.async_show_form(
             step_id="link_rooms",
@@ -515,6 +513,50 @@ class KotaHaOptionsFlow(OptionsFlow):
                 rooms,
                 entry.data.get(CONF_ROOM_LINKS, {}),
             ),
+        )
+
+    async def async_step_actions(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Opt in to letting KOTA act, by mapping an action to a script.
+
+        Every action type is off until something is mapped to it, and the
+        description says plainly that acting costs money - heating and
+        cooling spend the user's, and a consent screen that does not mention
+        that is not consent.
+
+        The target is a script or scene rather than an entity-plus-service,
+        so deciding *what* "lower the temperature" means stays with the
+        person who owns the house. See actions.py.
+        """
+        entry = self.config_entry
+        if user_input is not None:
+            actions = {
+                action: target
+                for action in ACTION_TYPES
+                if (target := user_input.get(f"action_{action}"))
+            }
+            return self.async_create_entry(
+                data={
+                    CONF_FLUSH_INTERVAL: self._flush_interval,
+                    CONF_ACTIONS: actions,
+                }
+            )
+
+        existing = entry.options.get(CONF_ACTIONS, {})
+        fields: dict[Any, Any] = {}
+        for action in ACTION_TYPES:
+            current = existing.get(action) if isinstance(existing, dict) else None
+            key = (
+                vol.Optional(f"action_{action}", default=current)
+                if current
+                else vol.Optional(f"action_{action}")
+            )
+            fields[key] = EntitySelector(
+                EntitySelectorConfig(domain=["script", "scene"])
+            )
+        return self.async_show_form(
+            step_id="actions", data_schema=vol.Schema(fields)
         )
 
     async def _fetch_available_rooms(self) -> list[dict[str, Any]]:

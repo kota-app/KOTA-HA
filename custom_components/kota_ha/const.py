@@ -30,6 +30,58 @@ ROOM_SOURCE_BOTH: Final = "both"
 
 SUBENTRY_TYPE_ROOM: Final = "room"
 
+# The event every room recommendation is fired as. Users automate on this
+# with standard Home Assistant tooling, which is the whole first layer of
+# D7: HA-native, costs nothing, and imposes no action model on anyone.
+EVENT_RECOMMENDATION: Final = "kota_recommendation"
+
+# --- actions ----------------------------------------------------------------
+
+# The action types a recommendation can drive. Deliberately a short, closed
+# list: each one has to mean something a user can map to a script, and a long
+# list of near-synonyms would make the mapping screen unanswerable.
+ACTION_LOWER_TEMPERATURE: Final = "lower_temperature"
+ACTION_INCREASE_VENTILATION: Final = "increase_ventilation"
+ACTION_DIM_LIGHTS: Final = "dim_lights"
+ACTION_RAISE_HUMIDITY: Final = "raise_humidity"
+
+ACTION_TYPES: Final[tuple[str, ...]] = (
+    ACTION_LOWER_TEMPERATURE,
+    ACTION_INCREASE_VENTILATION,
+    ACTION_DIM_LIGHTS,
+    ACTION_RAISE_HUMIDITY,
+)
+
+# Which action a recommendation drives, derived from its `parameter`.
+#
+# The catalog has no per-message action field, so this is the mapping instead.
+# Keyed on the exact parameter strings the backend sends; an unrecognised one
+# maps to nothing and the recommendation stays advisory, which is the safe
+# direction for a catalog that gains a parameter we have not seen.
+PARAMETER_TO_ACTION: Final[dict[str, str]] = {
+    "CO2": ACTION_INCREASE_VENTILATION,
+    "CO₂": ACTION_INCREASE_VENTILATION,
+    "VOC": ACTION_INCREASE_VENTILATION,
+    "Temperature": ACTION_LOWER_TEMPERATURE,
+    "Light + colour": ACTION_DIM_LIGHTS,
+    "Light": ACTION_DIM_LIGHTS,
+    "Humidity": ACTION_RAISE_HUMIDITY,
+}
+
+# action type -> the script or scene entity to run. An action type absent
+# from this map is off, which is the default for every one of them: nothing
+# acts on a user's home until they say so.
+CONF_ACTIONS: Final = "actions"
+
+# Hysteresis. An action must not re-fire while its own effect is still
+# settling, or a thermostat oscillates: the room is still warm because the
+# cooling has not taken effect yet, which is not a reason to ask again.
+ACTION_MIN_INTERVAL_SECONDS: Final = 30 * 60
+
+# And a backstop on top of the interval, in case a recommendation flaps in
+# and out across a long period. Per action type, per day.
+ACTION_DAILY_CAP: Final = 8
+
 # Room types, from the HOME library's SPATIAL sheet (rules HS01-HS30). The
 # backend validates against this same list and stores anything it does not
 # recognise as "other", so adding a type here does not break against an older
