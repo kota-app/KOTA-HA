@@ -38,8 +38,14 @@ QR_TTL = 15 * 60
 
 
 def pairing_uri(code: str) -> str:
-    """What the QR encodes: the same code the user could type."""
-    return f"kota://pair?code={code}"
+    """What the QR encodes: the same code the user could type.
+
+    Uses the KOTA app's own deep-link scheme, which is registered natively on
+    both platforms. That means a scan taken with the phone's ordinary camera
+    app opens KOTA at the pairing step, rather than finding no handler - and
+    the in-app scanner reads exactly the same string.
+    """
+    return f"com.kota.app://pair?code={code}"
 
 
 def async_register_view(hass: HomeAssistant) -> None:
