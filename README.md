@@ -30,6 +30,20 @@ arrived in that release.
 1. Settings → Devices & Services → Add Integration → KOTA.
 2. A pairing code appears. Enter it in the KOTA app under Home Assistant.
 3. Choose which Home Assistant areas are which kind of room.
+4. Say which KOTA room each area is, or leave it to create a new one.
+
+Step 4 is skipped when the account has no KOTA rooms yet, which is the normal
+case the first time you set this up - there would be nothing to choose from.
+It is offered again in the integration's options, which is usually where it
+matters: once you have made rooms in the KOTA app, this is how you tell KOTA
+that a Sensor Box and the Home Assistant sensors in the same physical room are
+*one* room rather than two.
+
+KOTA keeps its own rooms, and a KOTA room is the source of truth: renaming one
+in the app renames it everywhere, while renaming a Home Assistant area only
+changes the label on this side. Deleting a KOTA room unlinks the area from it
+and nothing in Home Assistant is touched. If an area is not linked to
+anything, KOTA creates a room for it from the area's own name and type.
 
 Rooms that are not areas - a desk corner, one end of an open-plan room - can be
 added afterwards from the integration page as custom rooms, built from

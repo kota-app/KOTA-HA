@@ -36,6 +36,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_FLUSH_INTERVAL,
     CONF_INSTALLATION_ID,
+    CONF_ROOM_LINKS,
     CONF_TOKEN,
     DEFAULT_BASE_URL,
     DEFAULT_FLUSH_INTERVAL,
@@ -48,6 +49,7 @@ from .const import (
     PAIRING_POLL_FAST,
     PAIRING_POLL_MEDIUM,
     PAIRING_POLL_SLOW,
+    ROOM_LINK_NEW,
     ROOM_TYPES,
     SUBENTRY_TYPE_ROOM,
     SUPPORTED_DEVICE_CLASSES,
@@ -90,6 +92,7 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_task: asyncio.Task | None = None
         self._pair_error: str | None = None
         self._qr_path: str | None = None
+        self._areas: dict[str, str] = {}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -261,21 +264,75 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
                     areas.setdefault(area_id, room_type)
 
             assert self._installation_id and self._token
+            # Claimed here rather than at entry creation, because the room
+            # picker below is an async step in between and a second flow for
+            # the same installation must be stopped before it gets that far.
             await self.async_set_unique_id(self._installation_id)
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(
-                title="KOTA",
-                data={
-                    CONF_BASE_URL: self._base_url,
-                    CONF_INSTALLATION_ID: self._installation_id,
-                    CONF_TOKEN: self._token,
-                    CONF_AREAS: areas,
-                },
-                options={CONF_FLUSH_INTERVAL: DEFAULT_FLUSH_INTERVAL},
-            )
+            self._areas = areas
+            return await self.async_step_link_rooms()
 
         return self.async_show_form(
             step_id="rooms", data_schema=_area_schema({})
+        )
+
+    async def async_step_link_rooms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Point each mapped area at a KOTA room, or let one be made for it.
+
+        This is what puts a Sensor Box and the Home Assistant sensors in the
+        same physical room into one KOTA room. The default is always "create
+        a new room", so a user who does not care is never made to choose.
+
+        The step is skipped entirely when the account has no rooms yet, which
+        is the normal case at first setup - there is nothing to link to, and
+        an empty picker would be a worse experience than silence. The options
+        flow offers the same choice later, which is where it usually matters.
+        """
+        if user_input is not None:
+            return self._finish(_links_from_input(user_input, self._areas))
+
+        if not self._areas:
+            return self._finish({})
+
+        rooms = await self._fetch_available_rooms()
+        if not rooms:
+            return self._finish({})
+
+        return self.async_show_form(
+            step_id="link_rooms",
+            data_schema=_link_schema(self.hass, self._areas, rooms, {}),
+        )
+
+    async def _fetch_available_rooms(self) -> list[dict[str, Any]]:
+        """The account's existing rooms, or an empty list if they cannot be
+        fetched.
+
+        A failure here must not block setup: the areas are already mapped and
+        the backend will create a room for each, which is exactly what the
+        default choice does anyway.
+        """
+        assert self._client is not None and self._token is not None
+        self._client.set_token(self._token)
+        try:
+            return await self._client.available_rooms()
+        except KotaApiError as error:
+            _LOGGER.debug("Could not list existing KOTA rooms: %s", error)
+            return []
+
+    def _finish(self, room_links: dict[str, int]) -> ConfigFlowResult:
+        assert self._installation_id and self._token
+        return self.async_create_entry(
+            title="KOTA",
+            data={
+                CONF_BASE_URL: self._base_url,
+                CONF_INSTALLATION_ID: self._installation_id,
+                CONF_TOKEN: self._token,
+                CONF_AREAS: self._areas,
+                CONF_ROOM_LINKS: room_links,
+            },
+            options={CONF_FLUSH_INTERVAL: DEFAULT_FLUSH_INTERVAL},
         )
 
     @staticmethod
@@ -306,8 +363,80 @@ def _area_schema(existing: dict[str, str]) -> vol.Schema:
     return vol.Schema(fields)
 
 
+def _link_schema(
+    hass: Any,
+    areas: dict[str, str],
+    rooms: list[dict[str, Any]],
+    existing: dict[str, int],
+) -> vol.Schema:
+    """One room selector per mapped area.
+
+    Keyed by area id, with the area's own name as the label, because the user
+    is deciding "which KOTA room is this area?" - the room type they already
+    chose is not the question here.
+
+    Room ids are rendered as strings: a SelectSelector's values are strings,
+    and mixing an int option with the ROOM_LINK_NEW sentinel would not
+    round-trip. `_links_from_input` converts back.
+    """
+    from homeassistant.helpers import area_registry as ar
+
+    area_registry = ar.async_get(hass)
+    options = [
+        SelectOptionDict(value=ROOM_LINK_NEW, label="Create a new room"),
+        *(
+            SelectOptionDict(value=str(room["id"]), label=str(room["name"]))
+            for room in rooms
+        ),
+    ]
+
+    fields: dict[Any, Any] = {}
+    for area_id in areas:
+        area = area_registry.async_get_area(area_id)
+        if area is None:
+            continue
+        current = existing.get(area_id)
+        fields[
+            vol.Optional(
+                f"link_{area_id}",
+                description={"suggested_value": area.name},
+                default=str(current) if current is not None else ROOM_LINK_NEW,
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                options=options, mode=SelectSelectorMode.DROPDOWN
+            )
+        )
+    return vol.Schema(fields)
+
+
+def _links_from_input(
+    user_input: dict[str, Any], areas: dict[str, str]
+) -> dict[str, int]:
+    """area_id -> chosen room id, dropping every area left on "new".
+
+    An unparsable value is dropped rather than guessed at: the consequence is
+    a new room, which is the default anyway, where sending a bad id would
+    make the backend reject the whole declaration.
+    """
+    links: dict[str, int] = {}
+    for area_id in areas:
+        raw = user_input.get(f"link_{area_id}")
+        if raw is None or raw == ROOM_LINK_NEW:
+            continue
+        try:
+            links[area_id] = int(raw)
+        except (TypeError, ValueError):
+            _LOGGER.debug("Ignoring unparsable room link %r for %s", raw, area_id)
+    return links
+
+
 class KotaHaOptionsFlow(OptionsFlow):
-    """Re-map areas and change how often readings are sent."""
+    """Re-map areas, link them to KOTA rooms, and change the flush interval."""
+
+    def __init__(self) -> None:
+        self._areas: dict[str, str] = {}
+        self._flush_interval = DEFAULT_FLUSH_INTERVAL
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -324,13 +453,11 @@ class KotaHaOptionsFlow(OptionsFlow):
             self.hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_AREAS: areas}
             )
-            return self.async_create_entry(
-                data={
-                    CONF_FLUSH_INTERVAL: user_input.get(
-                        CONF_FLUSH_INTERVAL, DEFAULT_FLUSH_INTERVAL
-                    )
-                }
+            self._areas = areas
+            self._flush_interval = user_input.get(
+                CONF_FLUSH_INTERVAL, DEFAULT_FLUSH_INTERVAL
             )
+            return await self.async_step_link_rooms()
 
         schema = _area_schema(entry.data.get(CONF_AREAS, {})).extend(
             {
@@ -348,6 +475,65 @@ class KotaHaOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_link_rooms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Point each mapped area at a KOTA room, or let one be made for it.
+
+        This is the step that usually matters: rooms exist once the user has
+        made them in the app, which is typically after the integration was
+        first set up. It is how an area and a Sensor Box in the same physical
+        room end up in one KOTA room.
+        """
+        entry = self.config_entry
+        if user_input is not None:
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    CONF_ROOM_LINKS: _links_from_input(user_input, self._areas),
+                },
+            )
+            return self.async_create_entry(
+                data={CONF_FLUSH_INTERVAL: self._flush_interval}
+            )
+
+        rooms = await self._fetch_available_rooms()
+        if not self._areas or not rooms:
+            # Nothing to link to, so do not show an empty picker. Existing
+            # links are left exactly as they were.
+            return self.async_create_entry(
+                data={CONF_FLUSH_INTERVAL: self._flush_interval}
+            )
+
+        return self.async_show_form(
+            step_id="link_rooms",
+            data_schema=_link_schema(
+                self.hass,
+                self._areas,
+                rooms,
+                entry.data.get(CONF_ROOM_LINKS, {}),
+            ),
+        )
+
+    async def _fetch_available_rooms(self) -> list[dict[str, Any]]:
+        """The account's existing rooms, or empty if they cannot be fetched.
+
+        A failure must not block saving the options the user already changed,
+        so it degrades to "no picker" rather than an error.
+        """
+        entry = self.config_entry
+        client = KotaApiClient(
+            self.hass,
+            entry.data[CONF_BASE_URL],
+            token=entry.data[CONF_TOKEN],
+        )
+        try:
+            return await client.available_rooms()
+        except KotaApiError as error:
+            _LOGGER.debug("Could not list existing KOTA rooms: %s", error)
+            return []
 
 
 class RoomSubentryFlow(ConfigSubentryFlow):

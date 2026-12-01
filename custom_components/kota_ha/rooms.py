@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -19,6 +20,7 @@ from homeassistant.helpers import (
 
 from .const import (
     CONF_AREAS,
+    CONF_ROOM_LINKS,
     DEFAULT_ROOM_TYPE,
     ROOM_TYPES,
     SUBENTRY_TYPE_ROOM,
@@ -51,13 +53,24 @@ class Resolution:
     # flow can show a count and the log can name them once.
     skipped: list[str] = field(default_factory=list)
 
-    def room_payload(self) -> list[dict[str, str]]:
-        """What POST /ha/rooms expects."""
+    # room_key -> the KOTA room id this area was linked to in the config
+    # flow. A key that is absent is left for the backend to create a room
+    # for, which is what happens for every area by default.
+    room_links: dict[str, int] = field(default_factory=dict)
+
+    def room_payload(self) -> list[dict[str, Any]]:
+        """What POST /ha/rooms expects.
+
+        `room_id` is sent as None for an unlinked area rather than omitted,
+        so the field is always present and the backend never has to guess
+        whether an older integration simply does not know about it.
+        """
         return [
             {
                 "room_key": key,
                 "name": self.rooms[key],
                 "room_type": self.room_types.get(key, DEFAULT_ROOM_TYPE),
+                "room_id": self.room_links.get(key),
             }
             for key in sorted(self.rooms)
         ]
@@ -128,6 +141,7 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
 
     # Areas: one room per area the user mapped to a room type.
     area_map: dict[str, str] = entry.data.get(CONF_AREAS, {})
+    room_links: dict[str, int] = entry.data.get(CONF_ROOM_LINKS, {})
     for area_id, room_type in area_map.items():
         area = area_registry.async_get_area(area_id)
         if area is None:
@@ -138,6 +152,13 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
         room_key = slugify_room(area.name)
         resolution.rooms.setdefault(room_key, area.name)
         resolution.room_types.setdefault(room_key, room_type)
+        # The KOTA room the user linked this area to, if any. Keyed by
+        # room_key rather than area_id because that is what the payload
+        # names, and two areas slugifying to one key legitimately share a
+        # room - the first mapping wins, matching rooms/room_types above.
+        linked_room_id = room_links.get(area_id)
+        if linked_room_id is not None:
+            resolution.room_links.setdefault(room_key, linked_room_id)
 
         for entity in er.async_entries_for_area(entity_registry, area_id):
             _consider(

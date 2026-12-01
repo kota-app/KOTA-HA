@@ -15,6 +15,13 @@ CONF_INSTALLATION_ID: Final = "installation_id"
 CONF_TOKEN: Final = "token"
 CONF_ROOM_SOURCE: Final = "room_source"
 CONF_AREAS: Final = "areas"
+# area_id -> the KOTA room id the user picked for it in the config flow. An
+# area missing from this map gets a room of its own, created server-side.
+CONF_ROOM_LINKS: Final = "room_links"
+
+# What the room picker offers when the user wants a new room rather than an
+# existing one. Not a room id, so it can never collide with one.
+ROOM_LINK_NEW: Final = "__new__"
 CONF_FLUSH_INTERVAL: Final = "flush_interval"
 
 ROOM_SOURCE_AREAS: Final = "areas"

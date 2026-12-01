@@ -23,6 +23,10 @@
       "reauth_confirm": {
         "title": "Sparuj ponownie z KOTA",
         "description": "KOTA nie akceptuje już tej instalacji - zwykle dlatego, że została usunięta w aplikacji KOTA. Wybierz Zatwierdź, aby otrzymać nowy kod parowania. Twoje pomieszczenia zostaną zachowane."
+      },
+      "link_rooms": {
+        "title": "Który pokój KOTA to każdy obszar?",
+        "description": "KOTA prowadzi własne pomieszczenia, żeby Sensor Box i czujniki Home Assistanta stojące w tym samym miejscu mogły być jednym pomieszczeniem. Wybierz istniejące pomieszczenie KOTA dla każdego obszaru albo zostaw „Utwórz nowe pomieszczenie” i zostanie ono utworzone. Możesz to później zmienić w opcjach integracji."
       }
     },
     "progress": {
@@ -44,6 +48,10 @@
         "data": {
           "flush_interval": "Sekundy między wysyłkami"
         }
+      },
+      "link_rooms": {
+        "title": "Który pokój KOTA to każdy obszar?",
+        "description": "KOTA prowadzi własne pomieszczenia, żeby Sensor Box i czujniki Home Assistanta stojące w tym samym miejscu mogły być jednym pomieszczeniem. Wybierz istniejące pomieszczenie KOTA dla każdego obszaru albo zostaw „Utwórz nowe pomieszczenie” i zostanie ono utworzone. Możesz to później zmienić w opcjach integracji."
       }
     }
   },

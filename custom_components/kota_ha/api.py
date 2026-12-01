@@ -143,7 +143,16 @@ class KotaApiClient:
 
     # --- data ----------------------------------------------------------------
 
-    async def put_rooms(self, rooms: list[dict[str, str]]) -> list[dict]:
+    async def available_rooms(self) -> list[dict[str, Any]]:
+        """The KOTA rooms this installation's owner already has.
+
+        Used by the config flow to offer linking an area to an existing room
+        instead of always creating a new one - which is how a Sensor Box and
+        the sensors in the same physical room end up in one room.
+        """
+        return await self._request("GET", "/ha/available-rooms")
+
+    async def put_rooms(self, rooms: list[dict[str, Any]]) -> list[dict]:
         """Declare the installation's complete set of rooms.
 
         A replace rather than a merge: a room left out of this call is removed

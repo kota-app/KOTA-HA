@@ -23,6 +23,10 @@
       "reauth_confirm": {
         "title": "Pair with KOTA again",
         "description": "KOTA is no longer accepting this installation - usually because it was removed from the KOTA app. Select Submit to get a new pairing code. Your rooms are kept."
+      },
+      "link_rooms": {
+        "title": "Which KOTA room is each area?",
+        "description": "KOTA keeps its own rooms, so a Sensor Box and the Home Assistant sensors standing in the same place can be one room. Pick an existing KOTA room for each area, or leave it on \"Create a new room\" and one will be made for it. You can change this later from the integration's options."
       }
     },
     "progress": {
@@ -44,6 +48,10 @@
         "data": {
           "flush_interval": "Seconds between uploads"
         }
+      },
+      "link_rooms": {
+        "title": "Which KOTA room is each area?",
+        "description": "KOTA keeps its own rooms, so a Sensor Box and the Home Assistant sensors standing in the same place can be one room. Pick an existing KOTA room for each area, or leave it on \"Create a new room\" and one will be made for it. You can change this later from the integration's options."
       }
     }
   },
