@@ -47,6 +47,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: KotaConfigEntry) -> bool
 
     collector = Collector(hass, entry, client, flush_interval)
     entry.runtime_data = collector
+    # Before anything can act: the hysteresis and daily-cap state is
+    # persisted, and restoring it after the first flush could let an action
+    # run that the previous run had already held back.
+    await collector.actions.async_load()
     await collector.async_start()
 
     # Fetch the Sensor Box readings once before the platform loads, so its

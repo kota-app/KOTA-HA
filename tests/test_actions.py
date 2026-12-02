@@ -28,8 +28,14 @@ from custom_components.kota_ha.const import (
 SCRIPT = "script.open_the_window"
 
 
-def _runner(hass: HomeAssistant, actions: dict[str, str] | None = None):
-    entry = SimpleNamespace(options={CONF_ACTIONS: actions or {}})
+def _runner(
+    hass: HomeAssistant,
+    actions: dict[str, str] | None = None,
+    entry_id: str = "entry-1",
+):
+    entry = SimpleNamespace(
+        entry_id=entry_id, options={CONF_ACTIONS: actions or {}}
+    )
     return ActionRunner(hass, entry)
 
 
@@ -220,3 +226,105 @@ async def test_a_failing_script_does_not_raise(hass: HomeAssistant):
     # point is that async_consider itself completes.
     await runner.async_consider(_recommendation())
     await hass.async_block_till_done()
+
+
+async def test_the_cap_survives_a_restart(hass: HomeAssistant, calls):
+    """A limit a user clears by reopening the options screen is not a limit.
+
+    The integration reloads on every options change, so holding these in
+    memory made both the hysteresis and the daily cap best-effort.
+    """
+    first = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    await first.async_load()
+    for _ in range(ACTION_DAILY_CAP):
+        first._last_run.pop(ACTION_INCREASE_VENTILATION, None)
+        await first.async_consider(_recommendation())
+    await hass.async_block_till_done()
+    assert len(calls) == ACTION_DAILY_CAP
+
+    # Flush the delayed save, then stand up a fresh runner as a restart would.
+    await first._store.async_save(
+        {
+            "last_run": {
+                a: w.isoformat() for a, w in first._last_run.items()
+            },
+            "today": {a: [d, c] for a, (d, c) in first._today.items()},
+        }
+    )
+
+    second = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    await second.async_load()
+    second._last_run.pop(ACTION_INCREASE_VENTILATION, None)
+    await second.async_consider(_recommendation())
+    await hass.async_block_till_done()
+
+    assert len(calls) == ACTION_DAILY_CAP, "the cap was reset by the restart"
+
+
+async def test_hysteresis_survives_a_restart(hass: HomeAssistant, calls):
+    first = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    await first.async_load()
+    await first.async_consider(_recommendation())
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    await first._store.async_save(
+        {
+            "last_run": {
+                a: w.isoformat() for a, w in first._last_run.items()
+            },
+            "today": {a: [d, c] for a, (d, c) in first._today.items()},
+        }
+    )
+
+    second = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    await second.async_load()
+    await second.async_consider(_recommendation())
+    await hass.async_block_till_done()
+
+    assert len(calls) == 1, "hysteresis was reset by the restart"
+
+
+async def test_two_installations_keep_separate_budgets(
+    hass: HomeAssistant, calls
+):
+    """One paired installation must not starve another's budget."""
+    a = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT}, entry_id="entry-a")
+    b = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT}, entry_id="entry-b")
+    await a.async_load()
+    await b.async_load()
+
+    await a.async_consider(_recommendation())
+    await b.async_consider(_recommendation())
+    await hass.async_block_till_done()
+
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "not a dict",
+        {"last_run": {"increase_ventilation": "not a date"}},
+        {"last_run": "nope"},
+        {"today": {"increase_ventilation": "nope"}},
+        {"today": {"increase_ventilation": ["2026-12-01"]}},
+        {"today": {"increase_ventilation": ["2026-12-01", "eight"]}},
+        None,
+    ],
+)
+async def test_unparsable_stored_limits_are_discarded(
+    hass: HomeAssistant, calls, stored
+):
+    """Rather than guessed at.
+
+    Discarding costs at most one action that could have been held back;
+    trusting a malformed timestamp could hold one back for ever.
+    """
+    runner = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    await runner._store.async_save(stored)
+    await runner.async_load()
+
+    await runner.async_consider(_recommendation())
+    await hass.async_block_till_done()
+    assert len(calls) == 1

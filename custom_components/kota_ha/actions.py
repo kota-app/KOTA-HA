@@ -16,6 +16,12 @@ about *acting* on someone's home, so it is gated hard:
   yet; that is not a reason to ask again.
 - **A daily cap** per action type, as a backstop if a recommendation flaps.
 
+Those last two are **persisted**. They were instance state to begin with,
+which meant a Home Assistant restart - or any options change, since that
+reloads the entry - reset both. A limit that a user clears by opening the
+options screen is not a limit, and section 10.3 does not call these
+optional.
+
 The target is a **script or scene the user wrote**, not an arbitrary service
 call with parameters we invent. That is a deliberate narrowing: deciding
 *what* 'lower the temperature' means - which thermostat, to what setpoint -
@@ -31,6 +37,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -38,6 +45,9 @@ from .const import (
     ACTION_MIN_INTERVAL_SECONDS,
     CONF_ACTIONS,
     PARAMETER_TO_ACTION,
+    STORE_KEY,
+    STORE_SAVE_DELAY,
+    STORE_VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,8 +77,71 @@ class ActionRunner:
         self.entry = entry
         # action type -> when it last ran, for hysteresis.
         self._last_run: dict[str, datetime] = {}
-        # action type -> (date, count), for the daily cap.
-        self._today: dict[str, tuple[Any, int]] = {}
+        # action type -> (iso date, count), for the daily cap.
+        self._today: dict[str, tuple[str, int]] = {}
+        # Keyed per config entry, so two paired installations keep their own
+        # budgets rather than one starving the other.
+        self._store: Store = Store(
+            hass, STORE_VERSION, f"{STORE_KEY}.{entry.entry_id}"
+        )
+        self._loaded = False
+
+    async def async_load(self) -> None:
+        """Restore the limits written by a previous run.
+
+        Anything unparsable is discarded rather than guessed at: the
+        consequence is one action that could have been held back, where
+        trusting a malformed timestamp could hold an action back for ever.
+        """
+        if self._loaded:
+            return
+        self._loaded = True
+        stored = await self._store.async_load()
+        if not isinstance(stored, dict):
+            return
+
+        # isinstance rather than `or {}`: a wrong-typed value is truthy, so
+        # `or` would let a string through and .items() would explode on it.
+        last_run = stored.get("last_run")
+        if isinstance(last_run, dict):
+            for action, raw in last_run.items():
+                parsed = (
+                    dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+                )
+                if parsed is not None:
+                    self._last_run[action] = parsed
+
+        today = stored.get("today")
+        if not isinstance(today, dict):
+            return
+        for action, raw in today.items():
+            if (
+                isinstance(raw, list)
+                and len(raw) == 2
+                and isinstance(raw[0], str)
+                and isinstance(raw[1], int)
+            ):
+                self._today[action] = (raw[0], raw[1])
+
+    def _persist(self) -> None:
+        """Write the limits back, without blocking the caller.
+
+        `async_delay_save` coalesces bursts, which matters because this is
+        called from inside a flush.
+        """
+        self._store.async_delay_save(
+            lambda: {
+                "last_run": {
+                    action: when.isoformat()
+                    for action, when in self._last_run.items()
+                },
+                "today": {
+                    action: [day, count]
+                    for action, (day, count) in self._today.items()
+                },
+            },
+            STORE_SAVE_DELAY,
+        )
 
     @property
     def _targets(self) -> dict[str, str]:
@@ -155,8 +228,9 @@ class ActionRunner:
         return False
 
     def _cap_allows(self, action: str, now: datetime) -> bool:
-        day, count = self._today.get(action, (now.date(), 0))
-        if day != now.date():
+        today = now.date().isoformat()
+        day, count = self._today.get(action, (today, 0))
+        if day != today:
             return True
         if count < ACTION_DAILY_CAP:
             return True
@@ -169,8 +243,7 @@ class ActionRunner:
         return False
 
     def _record_run(self, action: str, now: datetime) -> None:
-        day, count = self._today.get(action, (now.date(), 0))
-        self._today[action] = (
-            now.date(),
-            count + 1 if day == now.date() else 1,
-        )
+        today = now.date().isoformat()
+        day, count = self._today.get(action, (today, 0))
+        self._today[action] = (today, count + 1 if day == today else 1)
+        self._persist()

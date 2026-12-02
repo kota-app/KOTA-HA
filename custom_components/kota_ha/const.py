@@ -82,6 +82,14 @@ ACTION_MIN_INTERVAL_SECONDS: Final = 30 * 60
 # and out across a long period. Per action type, per day.
 ACTION_DAILY_CAP: Final = 8
 
+# Where the action limits are persisted. They have to survive a restart and
+# an options change - the latter reloads the entry - or a user clears the
+# cap just by opening the options screen.
+STORE_KEY: Final = f"{DOMAIN}.actions"
+STORE_VERSION: Final = 1
+# Coalesces bursts; this is written from inside a flush.
+STORE_SAVE_DELAY: Final = 10
+
 # Room types, from the HOME library's SPATIAL sheet (rules HS01-HS30). The
 # backend validates against this same list and stores anything it does not
 # recognise as "other", so adding a type here does not break against an older

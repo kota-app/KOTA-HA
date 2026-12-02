@@ -114,6 +114,9 @@ Four things gate it, and none are optional:
 - **At most 8 times a day** per action, as a backstop if a recommendation
   flaps.
 
+Both limits are remembered across restarts and across changes to these
+options, so neither can be cleared by reloading the integration.
+
 Heating, cooling and humidifying spend your money; the options screen says so
 before you opt in. Every run is logged by Home Assistant, so you can see what
 KOTA did and when.
