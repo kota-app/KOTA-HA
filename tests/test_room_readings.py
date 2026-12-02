@@ -39,6 +39,17 @@ BEDROOM_READINGS = [
 ]
 
 
+def _entry_with_a_room(hass: HomeAssistant) -> MockConfigEntry:
+    """An entry with one mapped area, so it has a room to receive readings for.
+
+    The default for anything exercising the flush: an installation with no
+    rooms has nothing to receive, and the collector deliberately does not
+    heartbeat for one.
+    """
+    bedroom = ar.async_get(hass).async_create("Bedroom")
+    return _entry(hass, areas={bedroom.id: "bedroom"})
+
+
 def _entry(hass: HomeAssistant, areas: dict[str, str] | None = None) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -81,6 +92,21 @@ async def _setup(
     return readings_mock, ingest_mock
 
 
+def _our_sensor(hass: HomeAssistant, entry: MockConfigEntry, suffix: str) -> str:
+    """The entity_id of one of our sensors, found via the registry.
+
+    Not guessed: the generated id depends on the device and area names, so a
+    room whose area exists reads as `sensor.bedroom_bedroom_temperature`
+    while one without reads as `sensor.bedroom_temperature`. Looking it up
+    keeps the test about behaviour rather than naming.
+    """
+    registry = er.async_get(hass)
+    for item in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if item.entity_id.endswith(suffix):
+            return item.entity_id
+    raise AssertionError(f"no entity ending in {suffix!r} was created")
+
+
 async def test_entities_are_created_from_the_startup_fetch(hass: HomeAssistant):
     """Entities exist from the first moment, not an interval later."""
     entry = _entry(hass)
@@ -115,13 +141,35 @@ async def test_no_entities_for_a_room_with_no_box(hass: HomeAssistant):
     assert [s for s in hass.states.async_entity_ids("sensor")] == []
 
 
+async def test_no_heartbeat_for_an_installation_with_no_rooms(
+    hass: HomeAssistant,
+):
+    """Nothing to send *and* nothing to receive.
+
+    With no areas mapped there is no Sensor Box reading to come back, so the
+    heartbeat would be 120 requests an hour of pure noise for an installation
+    nobody has finished configuring.
+    """
+    entry = _entry(hass)  # no areas at all
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value={"accepted": 0, "rooms": [], "recommendations": []}),
+    ) as ingest:
+        await collector.async_flush()
+
+    ingest.assert_not_awaited()
+
+
 async def test_flush_posts_even_with_an_empty_buffer(hass: HomeAssistant):
     """The empty batch is the heartbeat.
 
     POST /ha/ingest is how readings come back, so skipping the flush when
     there is nothing to upload would leave a quiet house never updating.
     """
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     _, ingest_mock = await _setup(hass, entry)
     collector = entry.runtime_data
 
@@ -143,19 +191,28 @@ async def test_readings_from_a_flush_create_entities_later(hass: HomeAssistant):
     Rooms arrive over time, so the platform keeps listening rather than
     creating everything once.
     """
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry, readings=[])
-    assert hass.states.get("sensor.bedroom_temperature") is None
+    assert er.async_entries_for_config_entry(
+        er.async_get(hass), entry.entry_id
+    ) == []
 
     collector = entry.runtime_data
     with patch(
         "custom_components.kota_ha.api.KotaApiClient.ingest",
-        AsyncMock(return_value={"accepted": 0, "rooms": BEDROOM_READINGS}),
+        AsyncMock(
+            return_value={
+                "accepted": 0,
+                "rooms": BEDROOM_READINGS,
+                "recommendations": [],
+            }
+        ),
     ):
         await collector.async_flush()
         await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.bedroom_temperature").state == "21.4"
+    temperature = _our_sensor(hass, entry, "_temperature")
+    assert hass.states.get(temperature).state == "21.4"
 
 
 async def test_a_room_dropping_out_makes_its_entities_unavailable(
@@ -163,18 +220,21 @@ async def test_a_room_dropping_out_makes_its_entities_unavailable(
 ):
     """Showing the last value indefinitely would be worse than saying
     nothing: the user would act on a reading that is no longer true."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry, readings=BEDROOM_READINGS)
     collector = entry.runtime_data
+    temperature = _our_sensor(hass, entry, "_temperature")
 
     with patch(
         "custom_components.kota_ha.api.KotaApiClient.ingest",
-        AsyncMock(return_value={"accepted": 0, "rooms": []}),
+        AsyncMock(
+            return_value={"accepted": 0, "rooms": [], "recommendations": []}
+        ),
     ):
         await collector.async_flush()
         await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.bedroom_temperature").state == "unavailable"
+    assert hass.states.get(temperature).state == "unavailable"
 
 
 @pytest.mark.parametrize(
@@ -190,7 +250,7 @@ async def test_a_room_dropping_out_makes_its_entities_unavailable(
 )
 async def test_malformed_readings_are_ignored(hass: HomeAssistant, rooms):
     """A shape change must not take the integration down mid-flush."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
 
@@ -293,7 +353,7 @@ async def test_a_foreign_sensor_in_the_same_area_is_still_uploaded(
 async def test_a_recommendation_is_fired_as_an_event(hass: HomeAssistant):
     """Layer one of D7: every room recommendation becomes an event users can
     automate on with standard Home Assistant tooling."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
 
@@ -333,7 +393,7 @@ async def test_the_same_recommendation_is_not_re_fired_every_flush(
     """The backend serves these from a cache that outlives a flush, so the
     same one comes back on every upload. Re-firing would make any automation
     built on it run every interval."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
     payload = {
@@ -359,7 +419,7 @@ async def test_a_recommendation_that_clears_and_returns_fires_again(
     hass: HomeAssistant,
 ):
     """Which is what an automation wants: the condition genuinely recurred."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
     with_rec = {
@@ -386,7 +446,7 @@ async def test_an_action_class_recommendation_is_fired_like_any_other(
 ):
     """D8: the action class drives automation and never reaches the phone,
     so this channel is the only place it appears."""
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
 
@@ -417,7 +477,7 @@ async def test_an_action_class_recommendation_is_fired_like_any_other(
 async def test_malformed_recommendations_fire_nothing(
     hass: HomeAssistant, recommendations
 ):
-    entry = _entry(hass)
+    entry = _entry_with_a_room(hass)
     await _setup(hass, entry)
     collector = entry.runtime_data
 
@@ -436,3 +496,56 @@ async def test_malformed_recommendations_fire_nothing(
         await hass.async_block_till_done()
 
     assert events == []
+
+
+async def test_a_newly_reported_parameter_gets_an_entity_without_a_reload(
+    hass: HomeAssistant,
+):
+    """A box swapped for one that also measures sound should show up.
+
+    Tracking seen rooms rather than seen (room, parameter) pairs meant the
+    room was already known, so no further entity was ever created for it.
+    """
+    entry = _entry_with_a_room(hass)
+    await _setup(hass, entry, readings=BEDROOM_READINGS)
+    before = {
+        item.entity_id
+        for item in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
+    assert not any(e.endswith("_co2") for e in before)
+
+    collector = entry.runtime_data
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(
+            return_value={
+                "accepted": 0,
+                "recommendations": [],
+                "rooms": [
+                    {
+                        "room_key": "bedroom",
+                        "readings": {
+                            "temperature": 21.4,
+                            "humidity": 44.0,
+                            "noise": 31.0,
+                            "co2": 620.0,
+                        },
+                    }
+                ],
+            }
+        ),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+    after = {
+        item.entity_id
+        for item in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
+    assert any(e.endswith("_co2") for e in after)
+    # And nothing was duplicated.
+    assert before < after

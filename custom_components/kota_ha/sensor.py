@@ -132,21 +132,24 @@ async def async_setup_entry(
     creating everything once.
     """
     collector: Collector = entry.runtime_data
-    known: set[str] = set()
+    # Keyed by (room, parameter), not by room. Keying by room alone meant a
+    # room that later began reporting something new - a box swapped for one
+    # that also measures sound - never got that entity until a reload.
+    known: set[tuple[str, str]] = set()
 
     @callback
     def _sync_entities() -> None:
         new: list[KotaRoomSensor] = []
         for room_key, readings in collector.room_readings.items():
-            if room_key in known:
-                continue
-            known.add(room_key)
             for spec in PARAMETERS:
+                if (room_key, spec.key) in known:
+                    continue
                 # Only create an entity for a parameter this room actually
                 # reports. A box that does not measure sound should not leave
                 # a permanently unavailable noise sensor behind.
                 if readings.get(spec.key) is None:
                     continue
+                known.add((room_key, spec.key))
                 new.append(KotaRoomSensor(collector, entry, room_key, spec))
         if new:
             _LOGGER.debug("Adding %d KOTA room sensors", len(new))

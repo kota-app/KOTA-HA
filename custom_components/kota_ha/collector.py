@@ -276,12 +276,20 @@ class Collector:
             # exactly the conditions the rate limit cares about.
             return
         async with self._flush_lock:
-            # An empty batch is still sent. POST /ha/ingest answers with the
-            # Sensor Box readings for this installation's rooms, so the flush
-            # is the transport both ways - skipping it when there is nothing
-            # to upload would leave a quiet house never receiving updates.
-            # One request per interval either way, so the rate budget is
-            # unchanged.
+            if not self._buffer and not self._resolution.rooms:
+                # Nothing to send *and* nothing to receive: with no rooms
+                # declared there is no Sensor Box reading to come back, so
+                # the heartbeat below would be 120 requests an hour of pure
+                # noise for an installation nobody has finished configuring.
+                self._backoff = 0
+                return
+
+            # An empty batch is otherwise still sent. POST /ha/ingest answers
+            # with the Sensor Box readings for this installation's rooms, so
+            # the flush is the transport both ways - skipping it when there
+            # is nothing to upload would leave a quiet house never receiving
+            # updates. One request per interval either way, so the rate
+            # budget is unchanged.
             batch = [
                 self._buffer.popleft()
                 for _ in range(min(MAX_BATCH, len(self._buffer)))
