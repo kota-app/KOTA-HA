@@ -18,6 +18,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.selector import (
     AreaSelector,
     AreaSelectorConfig,
@@ -292,10 +293,11 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
         an empty picker would be a worse experience than silence. The options
         flow offers the same choice later, which is where it usually matters.
         """
+        link_fields = _link_fields(self.hass, self._areas)
         if user_input is not None:
-            return self._finish(_links_from_input(user_input, self._areas))
+            return self._finish(_links_from_input(user_input, link_fields))
 
-        if not self._areas:
+        if not link_fields:
             return self._finish({})
 
         rooms = await self._fetch_available_rooms()
@@ -304,7 +306,7 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="link_rooms",
-            data_schema=_link_schema(self.hass, self._areas, rooms, {}),
+            data_schema=_link_schema(link_fields, rooms, {}),
         )
 
     async def _fetch_available_rooms(self) -> list[dict[str, Any]]:
@@ -365,25 +367,46 @@ def _area_schema(existing: dict[str, str]) -> vol.Schema:
     return vol.Schema(fields)
 
 
+def _link_fields(hass: Any, areas: dict[str, str]) -> dict[str, str]:
+    """Form field key -> area id, for each mapped area that still exists.
+
+    The key is the area's own *name*, not its id. Home Assistant labels a
+    field from `translations.<flow>.step.<step>.data.<key>`, and these keys
+    are per-installation, so no translation can exist for them - Home
+    Assistant then falls back to showing the raw key. A name therefore reads
+    as a label; an area id reads as a 32-character hex string, which is what
+    the first version of this step did and why it was unusable.
+
+    Area names are unique in Home Assistant's registry, but a collision is
+    disambiguated anyway rather than silently dropping a field: relying on
+    somebody else's uniqueness rule to keep a form complete is a bad trade
+    for three lines.
+    """
+    area_registry = ar.async_get(hass)
+    fields: dict[str, str] = {}
+    for area_id in areas:
+        area = area_registry.async_get_area(area_id)
+        if area is None:
+            # Mapped area since deleted; nothing to ask about.
+            continue
+        key = area.name
+        if key in fields:
+            key = f"{area.name} ({area_id[:6]})"
+        fields[key] = area_id
+    return fields
+
+
 def _link_schema(
-    hass: Any,
-    areas: dict[str, str],
+    link_fields: dict[str, str],
     rooms: list[dict[str, Any]],
     existing: dict[str, int],
 ) -> vol.Schema:
-    """One room selector per mapped area.
-
-    Keyed by area id, with the area's own name as the label, because the user
-    is deciding "which KOTA room is this area?" - the room type they already
-    chose is not the question here.
+    """One room selector per mapped area, labelled with the area's name.
 
     Room ids are rendered as strings: a SelectSelector's values are strings,
     and mixing an int option with the ROOM_LINK_NEW sentinel would not
     round-trip. `_links_from_input` converts back.
     """
-    from homeassistant.helpers import area_registry as ar
-
-    area_registry = ar.async_get(hass)
     options = [
         SelectOptionDict(value=ROOM_LINK_NEW, label="Create a new room"),
         *(
@@ -393,27 +416,26 @@ def _link_schema(
     ]
 
     fields: dict[Any, Any] = {}
-    for area_id in areas:
-        area = area_registry.async_get_area(area_id)
-        if area is None:
-            continue
+    for key, area_id in link_fields.items():
         current = existing.get(area_id)
+        # `default`, not description/suggested_value. suggested_value
+        # *prefills the value* and overrides default, so the first version of
+        # this step prefilled an area name into a selector whose only valid
+        # values are a room id or the sentinel - showing neither the default
+        # nor an existing link.
         fields[
             vol.Optional(
-                f"link_{area_id}",
-                description={"suggested_value": area.name},
+                key,
                 default=str(current) if current is not None else ROOM_LINK_NEW,
             )
         ] = SelectSelector(
-            SelectSelectorConfig(
-                options=options, mode=SelectSelectorMode.DROPDOWN
-            )
+            SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
         )
     return vol.Schema(fields)
 
 
 def _links_from_input(
-    user_input: dict[str, Any], areas: dict[str, str]
+    user_input: dict[str, Any], link_fields: dict[str, str]
 ) -> dict[str, int]:
     """area_id -> chosen room id, dropping every area left on "new".
 
@@ -422,8 +444,8 @@ def _links_from_input(
     make the backend reject the whole declaration.
     """
     links: dict[str, int] = {}
-    for area_id in areas:
-        raw = user_input.get(f"link_{area_id}")
+    for key, area_id in link_fields.items():
+        raw = user_input.get(key)
         if raw is None or raw == ROOM_LINK_NEW:
             continue
         try:
@@ -508,8 +530,7 @@ class KotaHaOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="link_rooms",
             data_schema=_link_schema(
-                self.hass,
-                self._areas,
+                link_fields,
                 rooms,
                 entry.data.get(CONF_ROOM_LINKS, {}),
             ),

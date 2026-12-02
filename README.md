@@ -32,6 +32,8 @@ arrived in that release.
 3. Choose which Home Assistant areas are which kind of room.
 4. Say which KOTA room each area is, or leave it to create a new one.
 
+Each area appears under its own name, with "Create a new room" as the default.
+
 Step 4 is skipped when the account has no KOTA rooms yet, which is the normal
 case the first time you set this up - there would be nothing to choose from.
 It is offered again in the integration's options, which is usually where it
