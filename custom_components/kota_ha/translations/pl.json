@@ -9,8 +9,7 @@
         }
       },
       "pair": {
-        "title": "Wpisz ten kod w aplikacji KOTA",
-        "description": "Otwórz aplikację KOTA, przejdź do Home Assistant i zeskanuj ten kod:\n\n{qr}\n\nAlbo wpisz go ręcznie:\n\n## {code}\n\nKod jest ważny dziesięć minut. Ta strona przejdzie dalej sama, gdy go wpiszesz."
+        "title": "Wpisz ten kod w aplikacji KOTA"
       },
       "pair_failed": {
         "title": "Parowanie nie zostało ukończone",
@@ -30,7 +29,7 @@
       }
     },
     "progress": {
-      "wait_for_link": "Czekam na wpisanie kodu w aplikacji KOTA..."
+      "wait_for_link": "Otwórz aplikację KOTA, przejdź do Home Assistant i zeskanuj ten kod:\n\n{qr}\n\nAlbo wpisz go ręcznie:\n\n## {code}\n\nKod jest ważny dziesięć minut. Ta strona przejdzie dalej sama, gdy go wpiszesz."
     },
     "error": {
       "cannot_connect": "Nie udało się połączyć z serwerem KOTA. Sprawdź adres i połączenie internetowe tego urządzenia."
