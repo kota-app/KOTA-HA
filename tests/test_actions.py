@@ -374,3 +374,19 @@ async def test_an_invalid_limit_falls_back_to_the_default(
         ACTION_MIN_INTERVAL_SECONDS // 60,
         ACTION_DAILY_CAP,
     )
+
+
+async def test_each_room_has_its_own_wait_and_cap(hass: HomeAssistant, calls):
+    """Airing the bedroom says nothing about the kitchen."""
+    runner = _limited(hass, daily_cap=1)
+    for room_id in (7, 9, 7, 9):
+        runner._last_run.pop(f"{ACTION_INCREASE_VENTILATION}@{room_id}", None)
+        await runner.async_consider(_recommendation(room_id=room_id))
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+
+    runner = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    for room_id in (7, 7, 9, 9):
+        await runner.async_consider(_recommendation(room_id=room_id))
+    await hass.async_block_till_done()
+    assert len(calls) == 4

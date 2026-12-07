@@ -17,7 +17,8 @@ about *acting* on someone's home, so it is gated hard:
 - **A daily cap** per action type, as a backstop if a recommendation flaps.
 
 While a problem persists its action is considered on every flush, so it runs
-again each time the interval allows. Both limits can be set per action.
+again each time the interval allows. Both limits can be set per action, and
+are counted per room: airing the bedroom says nothing about the kitchen.
 
 Those last two are **persisted**. They were instance state to begin with,
 which meant a Home Assistant restart - or any options change, since that
@@ -85,6 +86,8 @@ def action_for(recommendation: dict[str, Any]) -> str | None:
 # user's own script already defines - a script is somebody else's code and
 # this is injecting names into it.
 TARGET_VARIABLES: Final = ("ideal_min", "ideal_max", "current")
+# Which room needs it, so one script can serve the whole home.
+ROOM_VARIABLES: Final = ("room_name", "room_type", "area_id")
 
 
 def _target_variables(
@@ -112,6 +115,11 @@ def _target_variables(
         f"kota_{name}": recommendation[name]
         for name in TARGET_VARIABLES
         if isinstance(recommendation.get(name), (int, float))
+    }
+    variables |= {
+        f"kota_{name}": recommendation[name]
+        for name in ROOM_VARIABLES
+        if isinstance(recommendation.get(name), str)
     }
     return {"variables": variables} if variables else {}
 
@@ -147,17 +155,28 @@ def action_limits(options: Any, action: str) -> tuple[int, int]:
     )
 
 
+def _budget_key(action: str, recommendation: dict[str, Any]) -> str:
+    """What the wait and the daily cap are counted against.
+
+    Per room where the room is known. A source outside any KOTA room shares
+    one budget per action.
+    """
+    room_id = recommendation.get("room_id")
+    return action if room_id is None else f"{action}@{room_id}"
+
+
 class ActionRunner:
     """Decides whether a recommendation may act, and runs it if so."""
 
     def __init__(self, hass: HomeAssistant, entry: Any) -> None:
         self.hass = hass
         self.entry = entry
-        # action type -> when it last ran, for hysteresis.
+        # The next three are keyed by _budget_key.
+        # When it last ran, for hysteresis.
         self._last_run: dict[str, datetime] = {}
-        # action type -> (iso date, count), for the daily cap.
+        # (iso date, count), for the daily cap.
         self._today: dict[str, tuple[str, int]] = {}
-        # action type -> the day its cap was last reported in the log.
+        # The day its cap was last reported in the log.
         self._cap_reported: dict[str, str] = {}
         # Keyed per config entry, so two paired installations keep their own
         # budgets rather than one starving the other.
@@ -258,9 +277,10 @@ class ActionRunner:
             return
 
         now = dt_util.utcnow()
-        if not self._hysteresis_allows(action, now):
+        budget = _budget_key(action, recommendation)
+        if not self._hysteresis_allows(action, budget, now):
             return
-        if not self._cap_allows(action, now):
+        if not self._cap_allows(action, budget, now):
             return
 
         domain = target.split(".", 1)[0]
@@ -277,8 +297,8 @@ class ActionRunner:
             )
             return
 
-        self._last_run[action] = now
-        self._record_run(action, now)
+        self._last_run[budget] = now
+        self._record_run(budget, now)
         _LOGGER.info(
             "Running %s for KOTA recommendation %s (%s)", target, rec_id, action
         )
@@ -294,8 +314,8 @@ class ActionRunner:
             # will try again once hysteresis has passed.
             _LOGGER.error("Could not run %s for %s: %s", target, action, err)
 
-    def _hysteresis_allows(self, action: str, now: datetime) -> bool:
-        last = self._last_run.get(action)
+    def _hysteresis_allows(self, action: str, budget: str, now: datetime) -> bool:
+        last = self._last_run.get(budget)
         if last is None:
             return True
         interval, _ = action_limits(self.entry.options, action)
@@ -303,33 +323,33 @@ class ActionRunner:
             return True
         _LOGGER.debug(
             "Skipping %s: it ran %ds ago and its effect may still be settling",
-            action,
+            budget,
             int((now - last).total_seconds()),
         )
         return False
 
-    def _cap_allows(self, action: str, now: datetime) -> bool:
+    def _cap_allows(self, action: str, budget: str, now: datetime) -> bool:
         today = now.date().isoformat()
-        day, count = self._today.get(action, (today, 0))
+        day, count = self._today.get(budget, (today, 0))
         if day != today:
             return True
         _, cap = action_limits(self.entry.options, action)
         if count < cap:
             return True
         # Once a day: a lasting problem asks again on every flush.
-        if self._cap_reported.get(action) == today:
+        if self._cap_reported.get(budget) == today:
             return False
-        self._cap_reported[action] = today
+        self._cap_reported[budget] = today
         _LOGGER.warning(
             "Not running %s again today: it has already run %d times, which is "
             "the daily cap",
-            action,
+            budget,
             count,
         )
         return False
 
-    def _record_run(self, action: str, now: datetime) -> None:
+    def _record_run(self, budget: str, now: datetime) -> None:
         today = now.date().isoformat()
-        day, count = self._today.get(action, (today, 0))
-        self._today[action] = (today, count + 1 if day == today else 1)
+        day, count = self._today.get(budget, (today, 0))
+        self._today[budget] = (today, count + 1 if day == today else 1)
         self._persist()

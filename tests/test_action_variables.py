@@ -136,3 +136,19 @@ async def test_the_names_are_namespaced(hass: HomeAssistant, calls):
     await hass.async_block_till_done()
 
     assert all(name.startswith("kota_") for name in calls[0]["variables"])
+
+
+async def test_a_script_is_told_which_room(hass: HomeAssistant, calls):
+    """What lets one script serve every room. An unknown area is left out, so
+    a script can test `kota_area_id is defined`."""
+    await _runner(hass, SCRIPT).async_consider(
+        _recommendation(
+            room_id=7, room_name="Kids", room_type="childs_room", area_id=None
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert calls[0]["variables"] == {
+        "kota_room_name": "Kids",
+        "kota_room_type": "childs_room",
+    }

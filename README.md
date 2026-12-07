@@ -79,8 +79,10 @@ when it has nothing to send, because that reply is how it receives.
 
 Every room recommendation KOTA produces is fired as a `kota_recommendation`
 event, always, with no configuration. Automate on it with standard Home
-Assistant tooling - the event carries `id`, `room`, `room_type`, `parameter`,
-`priority`, `status`, `title` and `message`. A recommendation fires once when
+Assistant tooling - the event carries `id`, `room_id`, `room_name`,
+`room_type`, `area_id`, `parameter`, `priority`, `status`, `title` and
+`message`. `area_id` is empty for a custom room or one with only a Sensor Box.
+`room` is the rule set the room was judged by, which two rooms can share. A recommendation fires once when
 it appears, not on every upload, and fires again if it clears and later
 returns.
 
@@ -114,7 +116,7 @@ Four things gate it, and none are optional:
 - **A daily limit**, 8 runs unless you change it, as a backstop if a
   recommendation flaps.
 
-You set both for each action in the options. While a problem lasts, the script
+You set both for each action in the options, and each room has its own count. While a problem lasts, the script
 runs again every time the wait is over, so write it to be safe to repeat: "fan
 on for 15 minutes" rather than "toggle the fan". The event still fires once.
 

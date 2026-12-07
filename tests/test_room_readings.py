@@ -593,3 +593,34 @@ async def test_not_known_is_not_the_same_as_all_clear(hass: HomeAssistant):
 
     assert len(events) == 1
     assert collector.actions.async_consider.await_count == 2
+
+
+async def test_the_same_problem_in_two_rooms_is_two_events(hass: HomeAssistant):
+    entry = _entry_with_a_room(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+    collector.actions.async_consider = AsyncMock()
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+    here = {
+        "id": "MPA01",
+        "key": "MPA01@7",
+        "room_id": 7,
+        "room_name": "Master",
+        "room_type": "bedroom",
+        "room_key": "bedroom",
+    }
+    box_only = {**here, "key": "MPA01@9", "room_id": 9, "room_key": None}
+
+    await _flush_with(hass, collector, [here])
+    await _flush_with(hass, collector, [here, box_only])
+
+    area = ar.async_get(hass).async_get_area_by_name("Bedroom")
+    assert [(e.data["room_id"], e.data["area_id"]) for e in events] == [
+        (7, area.id),
+        (9, None),
+    ]
+    assert events[0].data["id"] == "MPA01"
+    assert events[0].data["room_name"] == "Master"
+    # The action is told the area too.
+    considered = collector.actions.async_consider.await_args_list[0].args[0]
+    assert considered["area_id"] == area.id

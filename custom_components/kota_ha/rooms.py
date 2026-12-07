@@ -58,6 +58,9 @@ class Resolution:
     # for, which is what happens for every area by default.
     room_links: dict[str, int] = field(default_factory=dict)
 
+    # room_key -> its Home Assistant area. Custom rooms have none.
+    area_ids: dict[str, str] = field(default_factory=dict)
+
     def room_payload(self) -> list[dict[str, Any]]:
         """What POST /ha/rooms expects.
 
@@ -164,6 +167,7 @@ def resolve(hass: HomeAssistant, entry: ConfigEntry) -> Resolution:
         room_key = slugify_room(area.name)
         resolution.rooms.setdefault(room_key, area.name)
         resolution.room_types.setdefault(room_key, room_type)
+        resolution.area_ids.setdefault(room_key, area_id)
         # The KOTA room the user linked this area to, if any. Keyed by
         # room_key rather than area_id because that is what the payload
         # names, and two areas slugifying to one key legitimately share a

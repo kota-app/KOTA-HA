@@ -78,7 +78,7 @@ class Collector:
         # back, so these never feed on themselves.
         self.room_readings: dict[str, dict[str, float | None]] = {}
         self._readings_listeners: list[CALLBACK_TYPE] = []
-        # Recommendation ids already fired as events, so the same one is not
+        # Recommendation keys already fired as events, so the same one is not
         # re-fired on every flush. The backend re-sends them from cache.
         self._fired_recommendations: set[str] = set()
         # Layer two of D7. Does nothing until the user maps an action type to
@@ -359,7 +359,8 @@ class Collector:
         upload until it changes. Re-firing it each time would make any
         automation built on these run every interval.
 
-        Tracked by id, and forgotten once the backend stops sending it, so a
+        Tracked by key rather than id, because two rooms can have the same
+        problem, and forgotten once the backend stops sending it, so a
         recommendation that clears and later returns fires again - which is
         the behaviour an automation wants.
 
@@ -373,23 +374,28 @@ class Collector:
         for item in recommendations:
             if not isinstance(item, dict):
                 continue
-            rec_id = item.get("id")
-            if isinstance(rec_id, str):
-                current[rec_id] = item
+            # An older backend sends no key.
+            key = item.get("key") or item.get("id")
+            if isinstance(key, str):
+                area_id = self._resolution.area_ids.get(item.get("room_key"))
+                current[key] = {**item, "area_id": area_id}
 
-        for rec_id, item in current.items():
+        for key, item in current.items():
             # Acting is considered every time, unlike the event: a problem
             # that lasts should get another run once the action's own limits
             # allow it, and those limits are what stops it running each flush.
             self.hass.async_create_task(self.actions.async_consider(item))
-            if rec_id in self._fired_recommendations:
+            if key in self._fired_recommendations:
                 continue
             self.hass.bus.async_fire(
                 EVENT_RECOMMENDATION,
                 {
-                    "id": rec_id,
+                    "id": item.get("id"),
                     "room": item.get("room"),
+                    "room_id": item.get("room_id"),
+                    "room_name": item.get("room_name"),
                     "room_type": item.get("room_type"),
+                    "area_id": item.get("area_id"),
                     "parameter": item.get("parameter"),
                     "priority": item.get("priority"),
                     "status": item.get("status"),
