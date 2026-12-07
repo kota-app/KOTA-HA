@@ -14,7 +14,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from custom_components.kota_ha.actions import ActionRunner, action_for
+from custom_components.kota_ha.actions import ActionRunner, action_for, action_limits
 from custom_components.kota_ha.const import (
     ACTION_DAILY_CAP,
     ACTION_DIM_LIGHTS,
@@ -22,6 +22,7 @@ from custom_components.kota_ha.const import (
     ACTION_LOWER_TEMPERATURE,
     ACTION_MIN_INTERVAL_SECONDS,
     ACTION_RAISE_HUMIDITY,
+    CONF_ACTION_LIMITS,
     CONF_ACTIONS,
 )
 
@@ -328,3 +329,48 @@ async def test_unparsable_stored_limits_are_discarded(
     await runner.async_consider(_recommendation())
     await hass.async_block_till_done()
     assert len(calls) == 1
+
+
+def _limited(hass: HomeAssistant, **limits):
+    runner = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
+    runner.entry.options[CONF_ACTION_LIMITS] = {ACTION_INCREASE_VENTILATION: limits}
+    return runner
+
+
+@pytest.mark.parametrize(("minutes_ago", "runs"), [(44, 0), (46, 1)])
+async def test_the_wait_between_runs_is_configurable(
+    hass: HomeAssistant, calls, minutes_ago, runs
+):
+    runner = _limited(hass, interval_minutes=45)
+    runner._last_run[ACTION_INCREASE_VENTILATION] = dt_util.utcnow() - timedelta(
+        minutes=minutes_ago
+    )
+    await runner.async_consider(_recommendation())
+    await hass.async_block_till_done()
+    assert len(calls) == runs
+
+
+async def test_the_daily_cap_is_configurable_and_reported_once(
+    hass: HomeAssistant, calls, caplog
+):
+    """A lasting problem asks again every 30 seconds, so a warning each time
+    would fill the log."""
+    runner = _limited(hass, daily_cap=2)
+    for _ in range(6):
+        runner._last_run.pop(ACTION_INCREASE_VENTILATION, None)
+        await runner.async_consider(_recommendation())
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+    assert caplog.text.count("which is the daily cap") == 1
+
+
+@pytest.mark.parametrize("bad", [0, -5, 10**6, "30", None, True])
+async def test_an_invalid_limit_falls_back_to_the_default(
+    hass: HomeAssistant, bad
+):
+    """A hand-edited entry must not be able to remove a limit."""
+    runner = _limited(hass, interval_minutes=bad, daily_cap=bad)
+    assert action_limits(runner.entry.options, ACTION_INCREASE_VENTILATION) == (
+        ACTION_MIN_INTERVAL_SECONDS // 60,
+        ACTION_DAILY_CAP,
+    )

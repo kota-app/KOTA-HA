@@ -362,6 +362,9 @@ class Collector:
         Tracked by id, and forgotten once the backend stops sending it, so a
         recommendation that clears and later returns fires again - which is
         the behaviour an automation wants.
+
+        Anything but a list means the backend does not know right now. That
+        is not "all clear", so nothing is forgotten, and nothing acts on it.
         """
         if not isinstance(recommendations, list):
             return
@@ -375,12 +378,12 @@ class Collector:
                 current[rec_id] = item
 
         for rec_id, item in current.items():
+            # Acting is considered every time, unlike the event: a problem
+            # that lasts should get another run once the action's own limits
+            # allow it, and those limits are what stops it running each flush.
+            self.hass.async_create_task(self.actions.async_consider(item))
             if rec_id in self._fired_recommendations:
                 continue
-            # Acting is considered only for genuinely new recommendations,
-            # for the same reason the event is only fired once: the backend
-            # re-sends them from cache every flush.
-            self.hass.async_create_task(self.actions.async_consider(item))
             self.hass.bus.async_fire(
                 EVENT_RECOMMENDATION,
                 {

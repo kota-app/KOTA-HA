@@ -549,3 +549,47 @@ async def test_a_newly_reported_parameter_gets_an_entity_without_a_reload(
     assert any(e.endswith("_co2") for e in after)
     # And nothing was duplicated.
     assert before < after
+
+
+async def _flush_with(hass: HomeAssistant, collector, recommendations) -> None:
+    payload = {"accepted": 0, "rooms": [], "recommendations": recommendations}
+    with patch(
+        "custom_components.kota_ha.api.KotaApiClient.ingest",
+        AsyncMock(return_value=payload),
+    ):
+        await collector.async_flush()
+        await hass.async_block_till_done()
+
+
+async def test_a_lasting_problem_keeps_being_considered_for_action(
+    hass: HomeAssistant,
+):
+    """One event, but the action gets another chance on every flush. Its own
+    limits decide whether it runs."""
+    entry = _entry_with_a_room(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+    collector.actions.async_consider = AsyncMock()
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+
+    for _ in range(3):
+        await _flush_with(hass, collector, [{"id": "MPA01"}])
+
+    assert len(events) == 1
+    assert collector.actions.async_consider.await_count == 3
+
+
+async def test_not_known_is_not_the_same_as_all_clear(hass: HomeAssistant):
+    """The backend answers null when it cannot tell. Treating that as clear
+    would announce every problem again once it recovers."""
+    entry = _entry_with_a_room(hass)
+    await _setup(hass, entry)
+    collector = entry.runtime_data
+    collector.actions.async_consider = AsyncMock()
+    events = async_capture_events(hass, EVENT_RECOMMENDATION)
+
+    for recommendations in ([{"id": "MPA01"}], None, [{"id": "MPA01"}]):
+        await _flush_with(hass, collector, recommendations)
+
+    assert len(events) == 1
+    assert collector.actions.async_consider.await_count == 2

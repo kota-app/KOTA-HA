@@ -54,12 +54,26 @@
       },
       "actions": {
         "title": "Pozwolić KOTA działać?",
-        "description": "KOTA może uruchomić Twój skrypt albo scenę, gdy rekomendacja tego wymaga. Każda akcja poniżej jest **wyłączona**, dopóki czegoś dla niej nie wybierzesz, i uruchamiane są tylko reguły, które KOTA oznacza jako bezpieczne do automatyzacji — alert o przegrzaniu pokoju niemowlęcia zawsze pozostaje tylko informacją.\n\nWybierasz skrypt albo scenę, a nie urządzenie, więc to, co znaczy „obniż temperaturę”, pozostaje Twoją decyzją.\n\n**To kosztuje.** Ogrzewanie, chłodzenie i nawilżanie zużywają energię. Akcja nie powtórzy się przez 30 minut i uruchamia się najwyżej 8 razy dziennie.",
+        "description": "KOTA może uruchomić Twój skrypt albo scenę, gdy rekomendacja tego wymaga. Każda akcja poniżej jest **wyłączona**, dopóki czegoś dla niej nie wybierzesz, i uruchamiane są tylko reguły, które KOTA oznacza jako bezpieczne do automatyzacji — alert o przegrzaniu pokoju niemowlęcia zawsze pozostaje tylko informacją.\n\nWybierasz skrypt albo scenę, a nie urządzenie, więc to, co znaczy „obniż temperaturę”, pozostaje Twoją decyzją.\n\n**To kosztuje.** Ogrzewanie, chłodzenie i nawilżanie zużywają energię. Dopóki problem trwa, skrypt może uruchomić się ponownie, więc powinien dać się bezpiecznie powtarzać. Na następnym ekranie wybierzesz, jak często.",
         "data": {
           "action_lower_temperature": "Obniż temperaturę",
           "action_increase_ventilation": "Zwiększ wentylację",
           "action_dim_lights": "Przygaś światło",
           "action_raise_humidity": "Podnieś wilgotność"
+        }
+      },
+      "action_limits": {
+        "title": "Jak często może działać każda akcja?",
+        "description": "Dopóki problem trwa, KOTA uruchamia skrypt ponownie po czasie oczekiwania, aż do dziennego limitu. Wybierz czas na tyle długi, żeby poprzednie uruchomienie zdążyło zadziałać.",
+        "data": {
+          "interval_lower_temperature": "Obniż temperaturę: przerwa między uruchomieniami",
+          "cap_lower_temperature": "Obniż temperaturę: najwięcej uruchomień dziennie",
+          "interval_increase_ventilation": "Zwiększ wentylację: przerwa między uruchomieniami",
+          "cap_increase_ventilation": "Zwiększ wentylację: najwięcej uruchomień dziennie",
+          "interval_dim_lights": "Przygaś światło: przerwa między uruchomieniami",
+          "cap_dim_lights": "Przygaś światło: najwięcej uruchomień dziennie",
+          "interval_raise_humidity": "Podnieś wilgotność: przerwa między uruchomieniami",
+          "cap_raise_humidity": "Podnieś wilgotność: najwięcej uruchomień dziennie"
         }
       }
     }

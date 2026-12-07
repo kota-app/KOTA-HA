@@ -16,6 +16,9 @@ about *acting* on someone's home, so it is gated hard:
   yet; that is not a reason to ask again.
 - **A daily cap** per action type, as a backstop if a recommendation flaps.
 
+While a problem persists its action is considered on every flush, so it runs
+again each time the interval allows. Both limits can be set per action.
+
 Those last two are **persisted**. They were instance state to begin with,
 which meant a Home Assistant restart - or any options change, since that
 reloads the entry - reset both. A limit that a user clears by opening the
@@ -43,7 +46,14 @@ from homeassistant.util import dt as dt_util
 from .const import (
     ACTION_DAILY_CAP,
     ACTION_MIN_INTERVAL_SECONDS,
+    CONF_ACTION_LIMITS,
     CONF_ACTIONS,
+    LIMIT_DAILY_CAP,
+    LIMIT_INTERVAL,
+    MAX_ACTION_DAILY_CAP,
+    MAX_ACTION_INTERVAL_MINUTES,
+    MIN_ACTION_DAILY_CAP,
+    MIN_ACTION_INTERVAL_MINUTES,
     PARAMETER_TO_ACTION,
     STORE_KEY,
     STORE_SAVE_DELAY,
@@ -106,6 +116,37 @@ def _target_variables(
     return {"variables": variables} if variables else {}
 
 
+def action_limits(options: Any, action: str) -> tuple[int, int]:
+    """(minimum minutes between runs, runs per day) for one action type.
+
+    A missing or out-of-range value falls back to the default: a hand-edited
+    entry must not be able to remove a limit.
+    """
+    limits = options.get(CONF_ACTION_LIMITS)
+    chosen = limits.get(action) if isinstance(limits, dict) else None
+    if not isinstance(chosen, dict):
+        chosen = {}
+
+    def _pick(key: str, low: int, high: int, default: int) -> int:
+        value = chosen.get(key)
+        return value if type(value) is int and low <= value <= high else default
+
+    return (
+        _pick(
+            LIMIT_INTERVAL,
+            MIN_ACTION_INTERVAL_MINUTES,
+            MAX_ACTION_INTERVAL_MINUTES,
+            ACTION_MIN_INTERVAL_SECONDS // 60,
+        ),
+        _pick(
+            LIMIT_DAILY_CAP,
+            MIN_ACTION_DAILY_CAP,
+            MAX_ACTION_DAILY_CAP,
+            ACTION_DAILY_CAP,
+        ),
+    )
+
+
 class ActionRunner:
     """Decides whether a recommendation may act, and runs it if so."""
 
@@ -116,6 +157,8 @@ class ActionRunner:
         self._last_run: dict[str, datetime] = {}
         # action type -> (iso date, count), for the daily cap.
         self._today: dict[str, tuple[str, int]] = {}
+        # action type -> the day its cap was last reported in the log.
+        self._cap_reported: dict[str, str] = {}
         # Keyed per config entry, so two paired installations keep their own
         # budgets rather than one starving the other.
         self._store: Store = Store(
@@ -255,7 +298,8 @@ class ActionRunner:
         last = self._last_run.get(action)
         if last is None:
             return True
-        if now - last >= timedelta(seconds=ACTION_MIN_INTERVAL_SECONDS):
+        interval, _ = action_limits(self.entry.options, action)
+        if now - last >= timedelta(minutes=interval):
             return True
         _LOGGER.debug(
             "Skipping %s: it ran %ds ago and its effect may still be settling",
@@ -269,8 +313,13 @@ class ActionRunner:
         day, count = self._today.get(action, (today, 0))
         if day != today:
             return True
-        if count < ACTION_DAILY_CAP:
+        _, cap = action_limits(self.entry.options, action)
+        if count < cap:
             return True
+        # Once a day: a lasting problem asks again on every flush.
+        if self._cap_reported.get(action) == today:
+            return False
+        self._cap_reported[action] = today
         _LOGGER.warning(
             "Not running %s again today: it has already run %d times, which is "
             "the daily cap",

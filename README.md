@@ -109,10 +109,14 @@ Four things gate it, and none are optional:
   deliberately not marked and always stays advisory - adjusting a baby's room
   on a sensor reading is a different risk class from dimming a lamp, and KOTA
   is not a safety device.
-- **No repeat for 30 minutes.** An action must not re-fire while its own
-  effect is still settling, or a thermostat oscillates.
-- **At most 8 times a day** per action, as a backstop if a recommendation
-  flaps.
+- **A wait between runs**, 30 minutes unless you change it. An action must not
+  re-fire while its own effect is still settling, or a thermostat oscillates.
+- **A daily limit**, 8 runs unless you change it, as a backstop if a
+  recommendation flaps.
+
+You set both for each action in the options. While a problem lasts, the script
+runs again every time the wait is over, so write it to be safe to repeat: "fan
+on for 15 minutes" rather than "toggle the fan". The event still fires once.
 
 Both limits are remembered across restarts and across changes to these
 options, so neither can be cleared by reloading the integration.

@@ -54,12 +54,26 @@
       },
       "actions": {
         "title": "Let KOTA act?",
-        "description": "KOTA can run one of your scripts or scenes when a recommendation calls for it. Every action below is **off** until you pick something for it, and only rules KOTA marks as safe to automate are ever run — the infant overheating alert always stays advisory.\n\nYou choose a script or scene rather than a device, so what \"lower the temperature\" means stays your decision.\n\n**This spends your money.** Heating, cooling and humidifying all cost something to run. An action will not repeat for 30 minutes after it fires, and runs at most 8 times a day.",
+        "description": "KOTA can run one of your scripts or scenes when a recommendation calls for it. Every action below is **off** until you pick something for it, and only rules KOTA marks as safe to automate are ever run — the infant overheating alert always stays advisory.\n\nYou choose a script or scene rather than a device, so what \"lower the temperature\" means stays your decision.\n\n**This spends your money.** Heating, cooling and humidifying all cost something to run. While a problem lasts your script can run again, so it should be safe to repeat. On the next screen you choose how often.",
         "data": {
           "action_lower_temperature": "Lower the temperature",
           "action_increase_ventilation": "Increase ventilation",
           "action_dim_lights": "Dim the lights",
           "action_raise_humidity": "Raise humidity"
+        }
+      },
+      "action_limits": {
+        "title": "How often may each action run?",
+        "description": "While a problem lasts, KOTA runs your script again after the waiting time, up to the daily limit. Pick a waiting time long enough for the last run to have had an effect.",
+        "data": {
+          "interval_lower_temperature": "Lower the temperature: wait between runs",
+          "cap_lower_temperature": "Lower the temperature: most runs per day",
+          "interval_increase_ventilation": "Increase ventilation: wait between runs",
+          "cap_increase_ventilation": "Increase ventilation: most runs per day",
+          "interval_dim_lights": "Dim the lights: wait between runs",
+          "cap_dim_lights": "Dim the lights: most runs per day",
+          "interval_raise_humidity": "Raise humidity: wait between runs",
+          "cap_raise_humidity": "Raise humidity: most runs per day"
         }
       }
     }

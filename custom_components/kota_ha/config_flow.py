@@ -24,16 +24,21 @@ from homeassistant.helpers.selector import (
     AreaSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
+from .actions import action_limits
 from .api import KotaApiClient, KotaApiError
 from .qr import async_create_qr, async_release_qr
 from .const import (
     ACTION_TYPES,
+    CONF_ACTION_LIMITS,
     CONF_ACTIONS,
     CONF_AREAS,
     CONF_BASE_URL,
@@ -45,7 +50,13 @@ from .const import (
     DEFAULT_FLUSH_INTERVAL,
     DEFAULT_ROOM_TYPE,
     DOMAIN,
+    LIMIT_DAILY_CAP,
+    LIMIT_INTERVAL,
+    MAX_ACTION_DAILY_CAP,
+    MAX_ACTION_INTERVAL_MINUTES,
     MAX_FLUSH_INTERVAL,
+    MIN_ACTION_DAILY_CAP,
+    MIN_ACTION_INTERVAL_MINUTES,
     MIN_FLUSH_INTERVAL,
     PAIRING_FAST_UNTIL,
     PAIRING_MEDIUM_UNTIL,
@@ -455,12 +466,23 @@ def _links_from_input(
     return links
 
 
+def _whole_number(low: int, high: int, unit: str | None = None) -> vol.All:
+    """A number box that yields an int; the selector itself returns floats."""
+    config = NumberSelectorConfig(
+        min=low, max=high, step=1, mode=NumberSelectorMode.BOX
+    )
+    if unit:
+        config["unit_of_measurement"] = unit
+    return vol.All(NumberSelector(config), vol.Coerce(int))
+
+
 class KotaHaOptionsFlow(OptionsFlow):
     """Re-map areas, link them to KOTA rooms, and change the flush interval."""
 
     def __init__(self) -> None:
         self._areas: dict[str, str] = {}
         self._flush_interval = DEFAULT_FLUSH_INTERVAL
+        self._actions: dict[str, str] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -553,17 +575,12 @@ class KotaHaOptionsFlow(OptionsFlow):
         """
         entry = self.config_entry
         if user_input is not None:
-            actions = {
+            self._actions = {
                 action: target
                 for action in ACTION_TYPES
                 if (target := user_input.get(f"action_{action}"))
             }
-            return self.async_create_entry(
-                data={
-                    CONF_FLUSH_INTERVAL: self._flush_interval,
-                    CONF_ACTIONS: actions,
-                }
-            )
+            return await self.async_step_action_limits()
 
         existing = entry.options.get(CONF_ACTIONS, {})
         fields: dict[Any, Any] = {}
@@ -579,6 +596,47 @@ class KotaHaOptionsFlow(OptionsFlow):
             )
         return self.async_show_form(
             step_id="actions", data_schema=vol.Schema(fields)
+        )
+
+    async def async_step_action_limits(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """How often each mapped action may run.
+
+        Only asks about actions that are switched on, and is skipped when
+        none are.
+        """
+        if user_input is None and self._actions:
+            fields: dict[Any, Any] = {}
+            for action in self._actions:
+                interval, cap = action_limits(self.config_entry.options, action)
+                fields[vol.Required(f"interval_{action}", default=interval)] = (
+                    _whole_number(
+                        MIN_ACTION_INTERVAL_MINUTES,
+                        MAX_ACTION_INTERVAL_MINUTES,
+                        "min",
+                    )
+                )
+                fields[vol.Required(f"cap_{action}", default=cap)] = _whole_number(
+                    MIN_ACTION_DAILY_CAP, MAX_ACTION_DAILY_CAP
+                )
+            return self.async_show_form(
+                step_id="action_limits", data_schema=vol.Schema(fields)
+            )
+
+        answers = user_input or {}
+        return self.async_create_entry(
+            data={
+                CONF_FLUSH_INTERVAL: self._flush_interval,
+                CONF_ACTIONS: self._actions,
+                CONF_ACTION_LIMITS: {
+                    action: {
+                        LIMIT_INTERVAL: answers[f"interval_{action}"],
+                        LIMIT_DAILY_CAP: answers[f"cap_{action}"],
+                    }
+                    for action in self._actions
+                },
+            }
         )
 
     async def _fetch_available_rooms(self) -> list[dict[str, Any]]:

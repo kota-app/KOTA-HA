@@ -76,11 +76,24 @@ CONF_ACTIONS: Final = "actions"
 # Hysteresis. An action must not re-fire while its own effect is still
 # settling, or a thermostat oscillates: the room is still warm because the
 # cooling has not taken effect yet, which is not a reason to ask again.
+#
+# The default; the user can change it per action.
 ACTION_MIN_INTERVAL_SECONDS: Final = 30 * 60
 
 # And a backstop on top of the interval, in case a recommendation flaps in
-# and out across a long period. Per action type, per day.
+# and out across a long period. Per action type, per day. Also a default.
 ACTION_DAILY_CAP: Final = 8
+
+# action type -> {interval_minutes, daily_cap}, as set by the user.
+CONF_ACTION_LIMITS: Final = "action_limits"
+LIMIT_INTERVAL: Final = "interval_minutes"
+LIMIT_DAILY_CAP: Final = "daily_cap"
+# Ten minutes is how often KOTA recomputes, so anything shorter would act
+# again on the same verdict.
+MIN_ACTION_INTERVAL_MINUTES: Final = 10
+MAX_ACTION_INTERVAL_MINUTES: Final = 24 * 60
+MIN_ACTION_DAILY_CAP: Final = 1
+MAX_ACTION_DAILY_CAP: Final = 100
 
 # Where the action limits are persisted. They have to survive a restart and
 # an options change - the latter reloads the entry - or a user clears the
