@@ -35,6 +35,7 @@ def _runner(
     entry_id: str = "entry-1",
 ):
     entry = SimpleNamespace(
+        subentries={},
         entry_id=entry_id, options={CONF_ACTIONS: actions or {}}
     )
     return ActionRunner(hass, entry)
@@ -390,3 +391,41 @@ async def test_each_room_has_its_own_wait_and_cap(hass: HomeAssistant, calls):
         await runner.async_consider(_recommendation(room_id=room_id))
     await hass.async_block_till_done()
     assert len(calls) == 4
+
+
+@pytest.mark.parametrize(
+    ("general", "own", "room_id", "expected"),
+    [
+        (SCRIPT, "script.kids_fan", 7, ["script.kids_fan"]),
+        # Off everywhere else, but asked for here.
+        (None, "script.kids_fan", 7, ["script.kids_fan"]),
+        # Left empty: never in this room.
+        (SCRIPT, None, 7, []),
+        # Another room is unaffected.
+        (SCRIPT, None, 9, [SCRIPT]),
+    ],
+)
+async def test_a_room_can_have_its_own_target(
+    hass: HomeAssistant, calls, general, own, room_id, expected
+):
+    runner = _runner(hass, {ACTION_INCREASE_VENTILATION: general} if general else {})
+    runner.entry.subentries["x"] = SimpleNamespace(
+        subentry_type="room_action",
+        data={"room_id": 7, "action": ACTION_INCREASE_VENTILATION, "target": own},
+    )
+    await runner.async_consider(_recommendation(room_id=room_id))
+    await hass.async_block_till_done()
+    assert [call["entity_id"] for call in calls] == expected
+
+
+async def test_a_room_target_cannot_automate_an_advisory_rule(
+    hass: HomeAssistant, calls
+):
+    runner = _runner(hass)
+    runner.entry.subentries["x"] = SimpleNamespace(
+        subentry_type="room_action",
+        data={"room_id": 7, "action": ACTION_INCREASE_VENTILATION, "target": SCRIPT},
+    )
+    await runner.async_consider(_recommendation(room_id=7, automatable=False))
+    await hass.async_block_till_done()
+    assert calls == []

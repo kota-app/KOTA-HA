@@ -29,6 +29,13 @@ ROOM_SOURCE_CUSTOM: Final = "custom"
 ROOM_SOURCE_BOTH: Final = "both"
 
 SUBENTRY_TYPE_ROOM: Final = "room"
+# One room doing one action differently from the rest of the home.
+SUBENTRY_TYPE_ROOM_ACTION: Final = "room_action"
+CONF_ROOM_ID: Final = "room_id"
+CONF_ROOM_NAME: Final = "room_name"
+CONF_ACTION: Final = "action"
+# The script or scene to run instead. Absent means never act in that room.
+CONF_TARGET: Final = "target"
 
 # The event every room recommendation is fired as. Users automate on this
 # with standard Home Assistant tooling, which is the whole first layer of

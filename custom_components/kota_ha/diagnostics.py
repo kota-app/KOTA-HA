@@ -15,7 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .collector import Collector
-from .const import CONF_TOKEN, SUBENTRY_TYPE_ROOM
+from .const import CONF_TOKEN
 
 # The installation token is the only credential here, and it is enough on its
 # own to write into this user's data. Everything else in the entry is either
@@ -45,7 +45,6 @@ async def async_get_config_entry_diagnostics(
                     "data": dict(subentry.data),
                 }
                 for subentry in entry.subentries.values()
-                if subentry.subentry_type == SUBENTRY_TYPE_ROOM
             ],
         }
     }

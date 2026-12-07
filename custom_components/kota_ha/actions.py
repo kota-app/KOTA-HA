@@ -5,7 +5,8 @@ unconditionally in the collector and needs none of this; everything here is
 about *acting* on someone's home, so it is gated hard:
 
 - **Opt-in per action type, default off.** An action type with no mapped
-  target does nothing. Nothing acts on a user's home until they say so.
+  target does nothing. Nothing acts on a user's home until they say so. A
+  room can have its own target, or be told never to act.
 - **The recommendation must be marked automatable** in KOTA's own catalog.
   That flag defaults to false, so a rule is advisory unless deliberately
   opted in upstream - MP17 (infant overheating) is specifically not marked,
@@ -47,8 +48,11 @@ from homeassistant.util import dt as dt_util
 from .const import (
     ACTION_DAILY_CAP,
     ACTION_MIN_INTERVAL_SECONDS,
+    CONF_ACTION,
     CONF_ACTION_LIMITS,
     CONF_ACTIONS,
+    CONF_ROOM_ID,
+    CONF_TARGET,
     LIMIT_DAILY_CAP,
     LIMIT_INTERVAL,
     MAX_ACTION_DAILY_CAP,
@@ -59,6 +63,7 @@ from .const import (
     STORE_KEY,
     STORE_SAVE_DELAY,
     STORE_VERSION,
+    SUBENTRY_TYPE_ROOM_ACTION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,6 +160,17 @@ def action_limits(options: Any, action: str) -> tuple[int, int]:
     )
 
 
+def room_overrides(entry: Any) -> dict[tuple[int, str], str | None]:
+    """(room id, action type) -> that room's own target, None for never."""
+    return {
+        (subentry.data[CONF_ROOM_ID], subentry.data[CONF_ACTION]): subentry.data.get(
+            CONF_TARGET
+        )
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_ROOM_ACTION
+    }
+
+
 def _budget_key(action: str, recommendation: dict[str, Any]) -> str:
     """What the wait and the daily cap are counted against.
 
@@ -248,6 +264,13 @@ class ActionRunner:
         mapping = self.entry.options.get(CONF_ACTIONS)
         return mapping if isinstance(mapping, dict) else {}
 
+    def _target_for(self, action: str, room_id: Any) -> str | None:
+        """The room's own choice if it has one, else the general mapping."""
+        overrides = room_overrides(self.entry)
+        if (room_id, action) in overrides:
+            return overrides[room_id, action]
+        return self._targets.get(action)
+
     async def async_consider(self, recommendation: dict[str, Any]) -> None:
         """Run the mapped script for this recommendation, if everything
         allows it. Every rejection is debug-logged with its reason, because
@@ -267,10 +290,10 @@ class ActionRunner:
             _LOGGER.debug("%s drives no known action type", rec_id)
             return
 
-        target = self._targets.get(action)
+        target = self._target_for(action, recommendation.get("room_id"))
         if not target:
             _LOGGER.debug(
-                "%s wants %s but nothing is mapped to it, so nothing runs",
+                "%s wants %s but nothing is set to run for it here",
                 rec_id,
                 action,
             )

@@ -120,6 +120,29 @@ You set both for each action in the options, and each room has its own count. Wh
 runs again every time the wait is over, so write it to be safe to repeat: "fan
 on for 15 minutes" rather than "toggle the fan". The event still fires once.
 
+The script is told what it needs to act in the right place: `kota_room_name`,
+`kota_room_type`, `kota_area_id`, and where KOTA has a target, `kota_ideal_min`,
+`kota_ideal_max` and `kota_current`. Any of them can be missing. Scenes receive
+nothing. One script for the whole home can look like this:
+
+```yaml
+ventilate:
+  mode: queued # "single" would ignore a second room while this runs
+  sequence:
+    - if: "{{ kota_area_id is defined }}"
+      then:
+        - action: fan.turn_on
+          target: { area_id: "{{ kota_area_id }}" }
+        - delay: "00:15:00"
+        - action: fan.turn_off
+          target: { area_id: "{{ kota_area_id }}" }
+```
+
+**One room can do it differently.** On the integration page, "Add an action for
+one room" gives a room its own script or scene for one action, even when that
+action is off everywhere else. Leave the script empty and the action never runs
+in that room.
+
 Both limits are remembered across restarts and across changes to these
 options, so neither can be cleared by reloading the integration.
 

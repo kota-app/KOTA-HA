@@ -19,6 +19,7 @@ from homeassistant.helpers.data_entry_flow import FlowManagerResourceView
 from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.kota_ha.api import KotaServerError
 from custom_components.kota_ha.const import (
     ACTION_INCREASE_VENTILATION,
     ACTION_RAISE_HUMIDITY,
@@ -76,13 +77,13 @@ async def _entry(hass: HomeAssistant, **options) -> tuple[MockConfigEntry, str]:
     return entry, area.id
 
 
-def _render(hass: HomeAssistant, result) -> list[dict]:
+def _render(hass: HomeAssistant, result, manager=None) -> list[dict]:
     """The form as the browser receives it, through Home Assistant's own view.
 
     A schema can validate fine and still fail to turn into JSON, which the
     user sees as a screen that never opens.
     """
-    view = FlowManagerResourceView(hass.config_entries.options)
+    view = FlowManagerResourceView(manager or hass.config_entries.options)
     return json.loads(json_dumps(view._prepare_result_json(result)["data_schema"]))
 
 
@@ -222,3 +223,75 @@ async def test_every_screen_can_be_sent_to_the_browser(hass: HomeAssistant):
     assert interval["selector"]["number"]["min"] == 10
     assert interval["default"] == 30
     assert cap["default"] == 8
+
+
+async def _add_room_action(hass: HomeAssistant, entry, **user_input):
+    flows = hass.config_entries.subentries
+    result = await flows.async_init(
+        (entry.entry_id, "room_action"), context={"source": "user"}
+    )
+    if result["type"] is FlowResultType.FORM:
+        room, action, target = _render(hass, result, flows)
+        assert room["selector"]["select"]["options"] == [
+            {"value": "7", "label": "Main bedroom"}
+        ]
+        result = await flows.async_configure(result["flow_id"], user_input)
+    await hass.async_block_till_done()
+    return result
+
+
+async def test_a_room_action_can_be_added_once_and_edited(hass: HomeAssistant):
+    entry, area_id = await _entry(hass)
+    choice = {"room_id": "7", "action": ACTION_INCREASE_VENTILATION}
+
+    result = await _add_room_action(hass, entry, **choice, target=FAN)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    (subentry,) = entry.subentries.values()
+    assert subentry.title == "Main bedroom · Increase ventilation"
+    assert subentry.data["room_id"] == 7
+    assert subentry.data["target"] == FAN
+
+    result = await _add_room_action(hass, entry, **choice)
+    assert result["reason"] == "already_configured"
+    assert len(entry.subentries) == 1
+
+    # Its limits can be set although the action is off in general.
+    result = await _submit(hass, await _open(hass, entry, area_id), {"Bedroom": "7"})
+    result = await _submit(hass, result, {})
+    assert result["step_id"] == "action_limits"
+    await _submit(hass, result, {})
+    assert ACTION_INCREASE_VENTILATION in entry.options[CONF_ACTION_LIMITS]
+
+    # Clearing the script means "never here", and keeps the entry.
+    flows = hass.config_entries.subentries
+    result = await flows.async_init(
+        (entry.entry_id, "room_action"),
+        context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
+    )
+    assert _render(hass, result, flows)[0]["description"] == {"suggested_value": FAN}
+    result = await flows.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    (subentry,) = entry.subentries.values()
+    assert subentry.data["target"] is None
+
+
+async def test_a_room_action_needs_rooms_and_a_connection(
+    hass: HomeAssistant, rooms
+):
+    entry, _ = await _entry(hass)
+    rooms.clear()
+    assert (await _add_room_action(hass, entry))["reason"] == "no_rooms"
+    with patch(f"{API}.available_rooms", AsyncMock(side_effect=KotaServerError("x"))):
+        assert (await _add_room_action(hass, entry))["reason"] == "cannot_connect"
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/pl.json"])
+def test_the_room_action_screens_are_labelled(name: str):
+    root = Path(__file__).parent.parent / "custom_components" / "kota_ha"
+    data = json.loads((root / name).read_text(encoding="utf-8"))
+    texts = data["config_subentries"]["room_action"]
+    assert set(texts["step"]["user"]["data"]) == {"room_id", "action", "target"}
+    assert set(texts["step"]["reconfigure"]["data"]) == {"target"}
+    assert {"cannot_connect", "no_rooms", "already_configured"} < set(texts["abort"])
+    assert set(data["selector"]["action"]["options"]) == set(ACTION_TYPES)

@@ -26,6 +26,7 @@ SCENE = "scene.evening_comfort"
 
 def _runner(hass: HomeAssistant, target: str) -> ActionRunner:
     entry = SimpleNamespace(
+        subentries={},
         entry_id="entry-1", options={CONF_ACTIONS: {ACTION_RAISE_HUMIDITY: target}}
     )
     return ActionRunner(hass, entry)

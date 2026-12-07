@@ -32,19 +32,24 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
+from homeassistant.helpers.translation import async_get_translations
 
-from .actions import action_limits
+from .actions import action_limits, room_overrides
 from .api import KotaApiClient, KotaApiError
 from .qr import async_create_qr, async_release_qr
 from .const import (
     ACTION_TYPES,
+    CONF_ACTION,
     CONF_ACTION_LIMITS,
     CONF_ACTIONS,
     CONF_AREAS,
     CONF_BASE_URL,
     CONF_FLUSH_INTERVAL,
     CONF_INSTALLATION_ID,
+    CONF_ROOM_ID,
     CONF_ROOM_LINKS,
+    CONF_ROOM_NAME,
+    CONF_TARGET,
     CONF_TOKEN,
     DEFAULT_BASE_URL,
     DEFAULT_FLUSH_INTERVAL,
@@ -66,6 +71,7 @@ from .const import (
     ROOM_LINK_NEW,
     ROOM_TYPES,
     SUBENTRY_TYPE_ROOM,
+    SUBENTRY_TYPE_ROOM_ACTION,
     SUPPORTED_DEVICE_CLASSES,
 )
 
@@ -360,7 +366,10 @@ class KotaHaConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        return {SUBENTRY_TYPE_ROOM: RoomSubentryFlow}
+        return {
+            SUBENTRY_TYPE_ROOM: RoomSubentryFlow,
+            SUBENTRY_TYPE_ROOM_ACTION: RoomActionSubentryFlow,
+        }
 
 
 def _area_schema(existing: dict[str, str]) -> vol.Schema:
@@ -464,6 +473,10 @@ def _links_from_input(
         except (TypeError, ValueError):
             _LOGGER.debug("Ignoring unparsable room link %r for %s", raw, area_id)
     return links
+
+
+def _target_selector() -> EntitySelector:
+    return EntitySelector(EntitySelectorConfig(domain=["script", "scene"]))
 
 
 def _whole_number(low: int, high: int, unit: str | None = None) -> vol.All:
@@ -591,9 +604,7 @@ class KotaHaOptionsFlow(OptionsFlow):
             key = vol.Optional(
                 f"action_{action}", description={"suggested_value": current}
             )
-            fields[key] = EntitySelector(
-                EntitySelectorConfig(domain=["script", "scene"])
-            )
+            fields[key] = _target_selector()
         return self.async_show_form(
             step_id="actions", data_schema=vol.Schema(fields)
         )
@@ -603,12 +614,22 @@ class KotaHaOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """How often each mapped action may run.
 
-        Only asks about actions that are switched on, and is skipped when
-        none are.
+        Only asks about actions that can run, here or in a single room, and is
+        skipped when none can.
         """
-        if user_input is None and self._actions:
+        in_one_room = {
+            action
+            for (_, action), target in room_overrides(self.config_entry).items()
+            if target
+        }
+        active = [
+            action
+            for action in ACTION_TYPES
+            if action in self._actions or action in in_one_room
+        ]
+        if user_input is None and active:
             fields: dict[Any, Any] = {}
-            for action in self._actions:
+            for action in active:
                 interval, cap = action_limits(self.config_entry.options, action)
                 fields[vol.Required(f"interval_{action}", default=interval)] = (
                     _whole_number(
@@ -634,7 +655,7 @@ class KotaHaOptionsFlow(OptionsFlow):
                         LIMIT_INTERVAL: answers[f"interval_{action}"],
                         LIMIT_DAILY_CAP: answers[f"cap_{action}"],
                     }
-                    for action in self._actions
+                    for action in active
                 },
             }
         )
@@ -689,6 +710,111 @@ class RoomSubentryFlow(ConfigSubentryFlow):
             )
         return self.async_show_form(
             step_id="reconfigure", data_schema=_room_schema(subentry.data)
+        )
+
+
+class RoomActionSubentryFlow(ConfigSubentryFlow):
+    """One room doing one action differently from the rest of the home.
+
+    A subentry rather than another Configure screen, so Home Assistant lists
+    these on the integration page with its own add, edit and delete.
+    """
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        entry = self._get_entry()
+        client = KotaApiClient(
+            self.hass, entry.data[CONF_BASE_URL], token=entry.data[CONF_TOKEN]
+        )
+        try:
+            rooms = await client.available_rooms()
+        except KotaApiError as error:
+            _LOGGER.debug("Could not list KOTA rooms: %s", error)
+            return self.async_abort(reason="cannot_connect")
+        if not rooms:
+            return self.async_abort(reason="no_rooms")
+        names = {str(room["id"]): str(room["name"]) for room in rooms}
+
+        if user_input is not None:
+            room, action = user_input[CONF_ROOM_ID], user_input[CONF_ACTION]
+            unique_id = f"{room}_{action}"
+            if any(
+                subentry.unique_id == unique_id
+                for subentry in entry.subentries.values()
+            ):
+                return self.async_abort(reason="already_configured")
+            name = names.get(room, room)
+            return self.async_create_entry(
+                title=f"{name} · {await self._action_name(action)}",
+                data={
+                    CONF_ROOM_ID: int(room),
+                    CONF_ROOM_NAME: name,
+                    CONF_ACTION: action,
+                    CONF_TARGET: user_input.get(CONF_TARGET),
+                },
+                unique_id=unique_id,
+            )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ROOM_ID): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(value=value, label=label)
+                                for value, label in names.items()
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(CONF_ACTION): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(ACTION_TYPES),
+                            mode=SelectSelectorMode.DROPDOWN,
+                            translation_key="action",
+                        )
+                    ),
+                    vol.Optional(CONF_TARGET): _target_selector(),
+                }
+            ),
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change what runs. A different room or action is a different entry."""
+        subentry = self._get_reconfigure_subentry()
+        if user_input is not None:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                subentry,
+                data={**subentry.data, CONF_TARGET: user_input.get(CONF_TARGET)},
+            )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_TARGET,
+                        description={
+                            "suggested_value": subentry.data.get(CONF_TARGET)
+                        },
+                    ): _target_selector()
+                }
+            ),
+            description_placeholders={"name": subentry.title},
+        )
+
+    async def _action_name(self, action: str) -> str:
+        """The action's name in the server's language, for the entry title."""
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", {DOMAIN}
+        )
+        return translations.get(
+            f"component.{DOMAIN}.selector.action.options.{action}",
+            action.replace("_", " "),
         )
 
 

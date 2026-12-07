@@ -104,6 +104,38 @@
         "user": "Dodaj własne pomieszczenie"
       },
       "entry_type": "Pomieszczenie"
+    },
+    "room_action": {
+      "title": "Akcja dla jednego pomieszczenia",
+      "step": {
+        "user": {
+          "title": "Jedno pomieszczenie inaczej",
+          "description": "Zwykle każde pomieszczenie używa skryptu wybranego w konfiguracji. Tutaj możesz dać jednemu pomieszczeniu własny skrypt lub scenę, nawet jeśli w reszcie domu ta akcja jest wyłączona.\n\n**Zostaw skrypt pusty, aby nigdy nie uruchamiać tej akcji w tym pomieszczeniu.**\n\nOgrzewanie, chłodzenie i nawilżanie kosztują.",
+          "data": {
+            "room_id": "Pomieszczenie",
+            "action": "Akcja",
+            "target": "Skrypt lub scena"
+          }
+        },
+        "reconfigure": {
+          "title": "Zmień, co się uruchamia",
+          "description": "{name}\n\nZostaw puste, aby nigdy nie uruchamiać tej akcji w tym pomieszczeniu.",
+          "data": {
+            "target": "Skrypt lub scena"
+          }
+        }
+      },
+      "abort": {
+        "cannot_connect": "Nie udało się połączyć z KOTA, więc nie można pobrać listy pomieszczeń. Spróbuj później.",
+        "no_rooms": "Na Twoim koncie KOTA nie ma jeszcze pomieszczeń. Najpierw dodaj je w aplikacji KOTA.",
+        "already_configured": "To pomieszczenie ma już własne ustawienie dla tej akcji. Edytuj tamto.",
+        "reconfigure_successful": "Zapisano."
+      },
+      "initiate_flow": {
+        "user": "Dodaj akcję dla jednego pomieszczenia",
+        "reconfigure": "Zmień, co się uruchamia"
+      },
+      "entry_type": "Akcja pomieszczenia"
     }
   },
   "selector": {
@@ -120,6 +152,14 @@
         "teens_room": "Pokój nastolatka",
         "home_office": "Biuro domowe",
         "other": "Inne"
+      }
+    },
+    "action": {
+      "options": {
+        "lower_temperature": "Obniż temperaturę",
+        "increase_ventilation": "Zwiększ wentylację",
+        "dim_lights": "Przygaś światło",
+        "raise_humidity": "Podnieś wilgotność"
       }
     }
   }

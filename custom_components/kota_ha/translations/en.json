@@ -104,6 +104,38 @@
         "user": "Add a custom room"
       },
       "entry_type": "Room"
+    },
+    "room_action": {
+      "title": "Action for one room",
+      "step": {
+        "user": {
+          "title": "One room, done differently",
+          "description": "Normally every room uses the script you chose in Configure. Here you can give one room its own script or scene, even if that action is off for the rest of the home.\n\n**Leave the script empty to never run this action in that room.**\n\nHeating, cooling and humidifying cost money to run.",
+          "data": {
+            "room_id": "Room",
+            "action": "Action",
+            "target": "Script or scene"
+          }
+        },
+        "reconfigure": {
+          "title": "Change what runs",
+          "description": "{name}\n\nLeave it empty to never run this action in that room.",
+          "data": {
+            "target": "Script or scene"
+          }
+        }
+      },
+      "abort": {
+        "cannot_connect": "KOTA could not be reached, so your rooms could not be listed. Try again later.",
+        "no_rooms": "There are no rooms in your KOTA account yet. Add one in the KOTA app first.",
+        "already_configured": "This room already has its own setting for that action. Edit that one instead.",
+        "reconfigure_successful": "Saved."
+      },
+      "initiate_flow": {
+        "user": "Add an action for one room",
+        "reconfigure": "Change what runs"
+      },
+      "entry_type": "Room action"
     }
   },
   "selector": {
@@ -120,6 +152,14 @@
         "teens_room": "Teenager's room",
         "home_office": "Home office",
         "other": "Other"
+      }
+    },
+    "action": {
+      "options": {
+        "lower_temperature": "Lower the temperature",
+        "increase_ventilation": "Increase ventilation",
+        "dim_lights": "Dim the lights",
+        "raise_humidity": "Raise humidity"
       }
     }
   }
