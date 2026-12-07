@@ -53,9 +53,6 @@ class ParameterSpec:
     # Colour temperature in kelvin and the two flicker figures have no
     # SensorDeviceClass, so they are published with a name and unit only.
     precision: int = 1
-    # Multiplied onto the backend's value before it is published, for the one
-    # parameter whose stored unit is not the unit we publish. See `pressure`.
-    scale: float = 1.0
 
 
 # Only the parameters a Sensor Box actually reports. Anything the backend adds
@@ -69,27 +66,14 @@ PARAMETERS: tuple[ParameterSpec, ...] = (
         UnitOfTemperature.CELSIUS,
     ),
     ParameterSpec("humidity", "Humidity", SensorDeviceClass.HUMIDITY, PERCENTAGE),
-    # The only scaled parameter. A V2 Sensor Box stores pressure in Pascals -
-    # the BME688's native unit - and that is deliberate: InfluxDB keeps the
-    # raw reading, so the stored series has no unit discontinuity partway
-    # through its history. Converting at the point of display keeps that
-    # true while still publishing the unit Home Assistant expects.
-    #
-    # Without this a box reported ~102000 hPa instead of ~1020.
-    #
-    # ⚠ Applied to *every* box, and a V1 habitat unit already reports hPa -
-    # different hardware, different firmware. V1 boxes live in the habitat
-    # rather than in homes, so none should ever reach an HA-linked room, but
-    # one assigned to a room would be divided by 100 here and read ~10 hPa.
-    # Normalising in the backend's SensorboxV2Service instead would fix that
-    # and cover the app and the recommendation engine too; this is scoped to
-    # the integration by decision (2026-12-07).
+    # Published as hPa, and it arrives as hPa. A V2 Sensor Box stores
+    # pressure in Pascals - InfluxDB keeps the BME688's raw reading so the
+    # series has no unit discontinuity - but the backend's SensorboxV2Service
+    # converts on read, so every consumer gets the unit
+    # CurrentEnvironmentalData has always documented. Converting again here
+    # would divide a second time and report ~10 hPa.
     ParameterSpec(
-        "pressure",
-        "Pressure",
-        SensorDeviceClass.PRESSURE,
-        UnitOfPressure.HPA,
-        scale=0.01,
+        "pressure", "Pressure", SensorDeviceClass.PRESSURE, UnitOfPressure.HPA
     ),
     ParameterSpec(
         "co2",
@@ -242,7 +226,7 @@ class KotaRoomSensor(SensorEntity):
         # 1 as a reading rather than nothing.
         if isinstance(value, bool):
             return None
-        return value * self._spec.scale
+        return value
 
     async def async_added_to_hass(self) -> None:
         """Refresh when the collector receives new readings.
