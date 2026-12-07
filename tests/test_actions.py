@@ -16,14 +16,18 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.kota_ha.actions import ActionRunner, action_for, action_limits
 from custom_components.kota_ha.const import (
+    ACTION_BRIGHTEN_LIGHTS,
     ACTION_DAILY_CAP,
     ACTION_DIM_LIGHTS,
     ACTION_INCREASE_VENTILATION,
+    ACTION_LOWER_HUMIDITY,
     ACTION_LOWER_TEMPERATURE,
     ACTION_MIN_INTERVAL_SECONDS,
     ACTION_RAISE_HUMIDITY,
+    ACTION_RAISE_TEMPERATURE,
     CONF_ACTION_LIMITS,
     CONF_ACTIONS,
+    PARAMETER_TO_ACTION,
 )
 
 SCRIPT = "script.open_the_window"
@@ -99,7 +103,7 @@ async def test_a_mapped_action_runs(hass: HomeAssistant, calls):
     runner = _runner(hass, {ACTION_INCREASE_VENTILATION: SCRIPT})
     await runner.async_consider(_recommendation())
     await hass.async_block_till_done()
-    assert calls == [{"entity_id": SCRIPT}]
+    assert [call["entity_id"] for call in calls] == [SCRIPT]
 
 
 async def test_a_non_automatable_recommendation_never_runs(
@@ -431,3 +435,23 @@ async def test_a_room_target_cannot_automate_an_advisory_rule(
     await runner.async_consider(_recommendation(room_id=7, automatable=False))
     await hass.async_block_till_done()
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "action",
+    [ACTION_RAISE_TEMPERATURE, ACTION_BRIGHTEN_LIGHTS, ACTION_LOWER_HUMIDITY],
+)
+async def test_an_opposite_action_only_runs_when_named(
+    hass: HomeAssistant, calls, action
+):
+    """Nothing asks for these yet. Guessing one from the parameter could heat a
+    room that is too warm."""
+    runner = _runner(hass, {action: SCRIPT})
+    for parameter in PARAMETER_TO_ACTION:
+        await runner.async_consider(_recommendation(parameter=parameter))
+    await hass.async_block_till_done()
+    assert calls == []
+
+    await runner.async_consider(_recommendation(action=action))
+    await hass.async_block_till_done()
+    assert calls[0]["variables"]["kota_action"] == action

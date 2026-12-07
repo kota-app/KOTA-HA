@@ -66,6 +66,7 @@ async def test_a_script_is_told_the_ideal_range(hass: HomeAssistant, calls):
         {
             "entity_id": SCRIPT,
             "variables": {
+                "kota_action": ACTION_RAISE_HUMIDITY,
                 "kota_ideal_min": 40.0,
                 "kota_ideal_max": 55.0,
                 "kota_current": 20.0,
@@ -87,7 +88,10 @@ async def test_absent_fields_are_omitted_rather_than_sent_as_none(
     )
     await hass.async_block_till_done()
 
-    assert calls[0]["variables"] == {"kota_ideal_min": 40.0}
+    assert calls[0]["variables"] == {
+        "kota_action": ACTION_RAISE_HUMIDITY,
+        "kota_ideal_min": 40.0,
+    }
 
 
 async def test_a_recommendation_with_no_range_still_runs_the_script(
@@ -99,7 +103,9 @@ async def test_a_recommendation_with_no_range_still_runs_the_script(
     await _runner(hass, SCRIPT).async_consider(_recommendation())
     await hass.async_block_till_done()
 
-    assert calls == [{"entity_id": SCRIPT}]
+    assert calls == [
+        {"entity_id": SCRIPT, "variables": {"kota_action": ACTION_RAISE_HUMIDITY}}
+    ]
 
 
 async def test_a_scene_is_never_sent_variables(hass: HomeAssistant, calls):
@@ -126,7 +132,10 @@ async def test_a_non_numeric_value_is_dropped(hass: HomeAssistant, calls):
     )
     await hass.async_block_till_done()
 
-    assert calls[0]["variables"] == {"kota_ideal_max": 55.0}
+    assert calls[0]["variables"] == {
+        "kota_action": ACTION_RAISE_HUMIDITY,
+        "kota_ideal_max": 55.0,
+    }
 
 
 async def test_the_names_are_namespaced(hass: HomeAssistant, calls):
@@ -152,6 +161,31 @@ async def test_a_script_is_told_which_room(hass: HomeAssistant, calls):
     await hass.async_block_till_done()
 
     assert calls[0]["variables"] == {
+        "kota_action": ACTION_RAISE_HUMIDITY,
         "kota_room_name": "Kids",
         "kota_room_type": "childs_room",
+    }
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        # What the engine really sends for an action: `current` is null.
+        ({"humidity": 22.5}, {"kota_current": 22.5}),
+        # With two readings there is no single current value.
+        ({"co2": 1430, "voc_index": 90}, {}),
+    ],
+)
+async def test_a_script_gets_the_readings(
+    hass: HomeAssistant, calls, values, expected
+):
+    await _runner(hass, SCRIPT).async_consider(
+        _recommendation(current=None, values=values)
+    )
+    await hass.async_block_till_done()
+
+    assert calls[0]["variables"] == {
+        "kota_action": ACTION_RAISE_HUMIDITY,
+        "kota_values": values,
+        **expected,
     }

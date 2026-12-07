@@ -101,7 +101,7 @@ ROOM_VARIABLES: Final = ("room_name", "room_type", "area_id")
 
 
 def _target_variables(
-    recommendation: dict[str, Any], domain: str
+    recommendation: dict[str, Any], domain: str, action: str
 ) -> dict[str, Any]:
     """The `variables:` payload for a script call, or nothing.
 
@@ -118,10 +118,22 @@ def _target_variables(
     whenever no single band describes the recommendation (a correlation
     spanning several variables), and a script testing `is defined` should
     get a straight answer.
+
+    The README and the Configure screens list these; keep them in step.
     """
     if domain != "script":
         return {}
-    variables = {
+    variables: dict[str, Any] = {"kota_action": action}
+    values = recommendation.get("values")
+    if isinstance(values, dict) and values:
+        variables["kota_values"] = values
+        if len(values) == 1:
+            # The engine leaves `current` out for combined rules, which is
+            # what every action is. One reading is still unambiguous.
+            (only,) = values.values()
+            if recommendation.get("current") is None:
+                recommendation = {**recommendation, "current": only}
+    variables |= {
         f"kota_{name}": recommendation[name]
         for name in TARGET_VARIABLES
         if isinstance(recommendation.get(name), (int, float))
@@ -131,7 +143,7 @@ def _target_variables(
         for name in ROOM_VARIABLES
         if isinstance(recommendation.get(name), str)
     }
-    return {"variables": variables} if variables else {}
+    return {"variables": variables}
 
 
 def action_limits(options: Any, action: str) -> tuple[int, int]:
@@ -391,7 +403,7 @@ class ActionRunner:
             await self.hass.services.async_call(
                 domain,
                 "turn_on",
-                {"entity_id": target, **_target_variables(recommendation, domain)},
+                {"entity_id": target, **_target_variables(recommendation, domain, action)},
                 blocking=False,
             )
         except Exception as err:  # noqa: BLE001 - logged; a failed action is

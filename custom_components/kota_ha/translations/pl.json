@@ -54,26 +54,35 @@
       },
       "actions": {
         "title": "Pozwolić KOTA działać?",
-        "description": "KOTA może uruchomić Twój skrypt albo scenę, gdy rekomendacja tego wymaga. Każda akcja poniżej jest **wyłączona**, dopóki czegoś dla niej nie wybierzesz, i uruchamiane są tylko reguły, które KOTA oznacza jako bezpieczne do automatyzacji — alert o przegrzaniu pokoju niemowlęcia zawsze pozostaje tylko informacją.\n\nWybierasz skrypt albo scenę, a nie urządzenie, więc to, co znaczy „obniż temperaturę”, pozostaje Twoją decyzją.\n\n**To kosztuje.** Ogrzewanie, chłodzenie i nawilżanie zużywają energię. Dopóki problem trwa, skrypt może uruchomić się ponownie, więc powinien dać się bezpiecznie powtarzać. Na następnym ekranie wybierzesz, jak często.",
+        "description": "KOTA może uruchomić Twój skrypt albo scenę, gdy rekomendacja tego wymaga. Każda akcja poniżej jest **wyłączona**, dopóki czegoś dla niej nie wybierzesz, i uruchamiane są tylko reguły, które KOTA oznacza jako bezpieczne do automatyzacji — alert o przegrzaniu pokoju niemowlęcia zawsze pozostaje tylko informacją.\n\nWybierasz skrypt albo scenę, a nie urządzenie, więc to, co znaczy „obniż temperaturę”, pozostaje Twoją decyzją.\n\n**To kosztuje.** Ogrzewanie, chłodzenie i nawilżanie zużywają energię. Dopóki problem trwa, skrypt może uruchomić się ponownie, więc powinien dać się bezpiecznie powtarzać. Na następnym ekranie wybierzesz, jak często.\n\nPodnoszenie temperatury, rozjaśnianie światła i obniżanie wilgotności **nie są jeszcze używane przez żadną rekomendację**.\n\n**Co otrzymuje skrypt:**\n- `kota_action`: co trzeba zrobić, na przykład `lower_temperature`\n- `kota_room_name`, `kota_room_type`, `kota_area_id`: gdzie\n- `kota_ideal_min`, `kota_ideal_max`: jaki zakres byłby dobry\n- `kota_current`: odczyt, jeśli jest tylko jeden\n- `kota_values`: wszystkie odczyty, na przykład `temperature: 23.4`\n\nNieznane wartości są pomijane, więc sprawdzaj je przez `is defined`. KOTA uruchamia skrypt i nie czeka na jego koniec. Sceny nic nie otrzymują.",
         "data": {
-          "action_lower_temperature": "Obniż temperaturę",
           "action_increase_ventilation": "Zwiększ wentylację",
+          "action_lower_temperature": "Obniż temperaturę",
+          "action_raise_temperature": "Podnieś temperaturę",
           "action_dim_lights": "Przygaś światło",
-          "action_raise_humidity": "Podnieś wilgotność"
+          "action_brighten_lights": "Rozjaśnij światło",
+          "action_raise_humidity": "Podnieś wilgotność",
+          "action_lower_humidity": "Obniż wilgotność"
         }
       },
       "action_limits": {
         "title": "Jak często może działać każda akcja?",
         "description": "Dopóki problem trwa, KOTA uruchamia skrypt ponownie po czasie oczekiwania, aż do dziennego limitu. Wybierz czas na tyle długi, żeby poprzednie uruchomienie zdążyło zadziałać.",
         "data": {
-          "interval_lower_temperature": "Obniż temperaturę: przerwa między uruchomieniami",
-          "cap_lower_temperature": "Obniż temperaturę: najwięcej uruchomień dziennie",
           "interval_increase_ventilation": "Zwiększ wentylację: przerwa między uruchomieniami",
           "cap_increase_ventilation": "Zwiększ wentylację: najwięcej uruchomień dziennie",
+          "interval_lower_temperature": "Obniż temperaturę: przerwa między uruchomieniami",
+          "cap_lower_temperature": "Obniż temperaturę: najwięcej uruchomień dziennie",
+          "interval_raise_temperature": "Podnieś temperaturę: przerwa między uruchomieniami",
+          "cap_raise_temperature": "Podnieś temperaturę: najwięcej uruchomień dziennie",
           "interval_dim_lights": "Przygaś światło: przerwa między uruchomieniami",
           "cap_dim_lights": "Przygaś światło: najwięcej uruchomień dziennie",
+          "interval_brighten_lights": "Rozjaśnij światło: przerwa między uruchomieniami",
+          "cap_brighten_lights": "Rozjaśnij światło: najwięcej uruchomień dziennie",
           "interval_raise_humidity": "Podnieś wilgotność: przerwa między uruchomieniami",
-          "cap_raise_humidity": "Podnieś wilgotność: najwięcej uruchomień dziennie"
+          "cap_raise_humidity": "Podnieś wilgotność: najwięcej uruchomień dziennie",
+          "interval_lower_humidity": "Obniż wilgotność: przerwa między uruchomieniami",
+          "cap_lower_humidity": "Obniż wilgotność: najwięcej uruchomień dziennie"
         }
       }
     }
@@ -110,7 +119,7 @@
       "step": {
         "user": {
           "title": "Jedno pomieszczenie inaczej",
-          "description": "Zwykle każde pomieszczenie używa skryptu wybranego w konfiguracji. Tutaj możesz dać jednemu pomieszczeniu własny skrypt lub scenę, nawet jeśli w reszcie domu ta akcja jest wyłączona.\n\n**Zostaw skrypt pusty, aby nigdy nie uruchamiać tej akcji w tym pomieszczeniu.**\n\nOgrzewanie, chłodzenie i nawilżanie kosztują.",
+          "description": "Zwykle każde pomieszczenie używa skryptu wybranego w konfiguracji. Tutaj możesz dać jednemu pomieszczeniu własny skrypt lub scenę, nawet jeśli w reszcie domu ta akcja jest wyłączona.\n\n**Zostaw skrypt pusty, aby nigdy nie uruchamiać tej akcji w tym pomieszczeniu.**\n\nOgrzewanie, chłodzenie i nawilżanie kosztują.\n\n**Co otrzymuje skrypt:**\n- `kota_action`: co trzeba zrobić, na przykład `lower_temperature`\n- `kota_room_name`, `kota_room_type`, `kota_area_id`: gdzie\n- `kota_ideal_min`, `kota_ideal_max`: jaki zakres byłby dobry\n- `kota_current`: odczyt, jeśli jest tylko jeden\n- `kota_values`: wszystkie odczyty, na przykład `temperature: 23.4`\n\nNieznane wartości są pomijane, więc sprawdzaj je przez `is defined`. KOTA uruchamia skrypt i nie czeka na jego koniec. Sceny nic nie otrzymują.",
           "data": {
             "room_id": "Pomieszczenie",
             "action": "Akcja",
@@ -156,10 +165,13 @@
     },
     "action": {
       "options": {
-        "lower_temperature": "Obniż temperaturę",
         "increase_ventilation": "Zwiększ wentylację",
+        "lower_temperature": "Obniż temperaturę",
+        "raise_temperature": "Podnieś temperaturę",
         "dim_lights": "Przygaś światło",
-        "raise_humidity": "Podnieś wilgotność"
+        "brighten_lights": "Rozjaśnij światło",
+        "raise_humidity": "Podnieś wilgotność",
+        "lower_humidity": "Obniż wilgotność"
       }
     }
   },

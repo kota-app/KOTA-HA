@@ -97,7 +97,7 @@ They arrive here like any other event.
 ### Letting KOTA act
 
 Optional, off by default, and configured in the integration's options. You map
-an action - lower the temperature, increase ventilation, dim the lights, raise
+an action - more ventilation, or raising or lowering the temperature, light or
 humidity - onto **a script or scene you wrote**. KOTA runs it; what the action
 actually means stays your decision, and KOTA never writes a value to your
 heating.
@@ -120,10 +120,24 @@ You set both for each action in the options, and each room has its own count. Wh
 runs again every time the wait is over, so write it to be safe to repeat: "fan
 on for 15 minutes" rather than "toggle the fan". The event still fires once.
 
-The script is told what it needs to act in the right place: `kota_room_name`,
-`kota_room_type`, `kota_area_id`, and where KOTA has a target, `kota_ideal_min`,
-`kota_ideal_max` and `kota_current`. Any of them can be missing. Scenes receive
-nothing. One script for the whole home can look like this:
+Raising the temperature, brightening the lights and lowering humidity are there
+to be complete. No recommendation asks for them yet.
+
+KOTA calls `script.turn_on` with these variables and does not wait for the
+script to finish. Anything unknown is left out, so check with `is defined`.
+Scenes receive nothing.
+
+| variable | example | |
+|---|---|---|
+| `kota_action` | `lower_temperature` | always there |
+| `kota_room_name` | `Kids' room` | |
+| `kota_room_type` | `childs_room` | |
+| `kota_area_id` | `kids_room` | not for custom rooms, or rooms with only a Sensor Box |
+| `kota_ideal_min`, `kota_ideal_max` | `18`, `21` | not for ventilation |
+| `kota_current` | `23.4` | only when there is exactly one reading |
+| `kota_values` | `{temperature: 23.4}` | all readings behind the action |
+
+One script for the whole home can look like this:
 
 ```yaml
 ventilate:

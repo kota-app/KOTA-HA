@@ -54,26 +54,35 @@
       },
       "actions": {
         "title": "Let KOTA act?",
-        "description": "KOTA can run one of your scripts or scenes when a recommendation calls for it. Every action below is **off** until you pick something for it, and only rules KOTA marks as safe to automate are ever run — the infant overheating alert always stays advisory.\n\nYou choose a script or scene rather than a device, so what \"lower the temperature\" means stays your decision.\n\n**This spends your money.** Heating, cooling and humidifying all cost something to run. While a problem lasts your script can run again, so it should be safe to repeat. On the next screen you choose how often.",
+        "description": "KOTA can run one of your scripts or scenes when a recommendation calls for it. Every action below is **off** until you pick something for it, and only rules KOTA marks as safe to automate are ever run — the infant overheating alert always stays advisory.\n\nYou choose a script or scene rather than a device, so what \"lower the temperature\" means stays your decision.\n\n**This spends your money.** Heating, cooling and humidifying all cost something to run. While a problem lasts your script can run again, so it should be safe to repeat. On the next screen you choose how often.\n\nRaising the temperature, brightening the lights and lowering humidity are **not used by any recommendation yet**.\n\n**What your script receives:**\n- `kota_action`: what is wanted, such as `lower_temperature`\n- `kota_room_name`, `kota_room_type`, `kota_area_id`: where\n- `kota_ideal_min`, `kota_ideal_max`: what good would be\n- `kota_current`: the reading, when there is only one\n- `kota_values`: all readings, such as `temperature: 23.4`\n\nAnything unknown is left out, so check with `is defined`. KOTA starts the script and does not wait for it. Scenes receive nothing.",
         "data": {
-          "action_lower_temperature": "Lower the temperature",
           "action_increase_ventilation": "Increase ventilation",
+          "action_lower_temperature": "Lower the temperature",
+          "action_raise_temperature": "Raise the temperature",
           "action_dim_lights": "Dim the lights",
-          "action_raise_humidity": "Raise humidity"
+          "action_brighten_lights": "Brighten the lights",
+          "action_raise_humidity": "Raise humidity",
+          "action_lower_humidity": "Lower humidity"
         }
       },
       "action_limits": {
         "title": "How often may each action run?",
         "description": "While a problem lasts, KOTA runs your script again after the waiting time, up to the daily limit. Pick a waiting time long enough for the last run to have had an effect.",
         "data": {
-          "interval_lower_temperature": "Lower the temperature: wait between runs",
-          "cap_lower_temperature": "Lower the temperature: most runs per day",
           "interval_increase_ventilation": "Increase ventilation: wait between runs",
           "cap_increase_ventilation": "Increase ventilation: most runs per day",
+          "interval_lower_temperature": "Lower the temperature: wait between runs",
+          "cap_lower_temperature": "Lower the temperature: most runs per day",
+          "interval_raise_temperature": "Raise the temperature: wait between runs",
+          "cap_raise_temperature": "Raise the temperature: most runs per day",
           "interval_dim_lights": "Dim the lights: wait between runs",
           "cap_dim_lights": "Dim the lights: most runs per day",
+          "interval_brighten_lights": "Brighten the lights: wait between runs",
+          "cap_brighten_lights": "Brighten the lights: most runs per day",
           "interval_raise_humidity": "Raise humidity: wait between runs",
-          "cap_raise_humidity": "Raise humidity: most runs per day"
+          "cap_raise_humidity": "Raise humidity: most runs per day",
+          "interval_lower_humidity": "Lower humidity: wait between runs",
+          "cap_lower_humidity": "Lower humidity: most runs per day"
         }
       }
     }
@@ -110,7 +119,7 @@
       "step": {
         "user": {
           "title": "One room, done differently",
-          "description": "Normally every room uses the script you chose in Configure. Here you can give one room its own script or scene, even if that action is off for the rest of the home.\n\n**Leave the script empty to never run this action in that room.**\n\nHeating, cooling and humidifying cost money to run.",
+          "description": "Normally every room uses the script you chose in Configure. Here you can give one room its own script or scene, even if that action is off for the rest of the home.\n\n**Leave the script empty to never run this action in that room.**\n\nHeating, cooling and humidifying cost money to run.\n\n**What your script receives:**\n- `kota_action`: what is wanted, such as `lower_temperature`\n- `kota_room_name`, `kota_room_type`, `kota_area_id`: where\n- `kota_ideal_min`, `kota_ideal_max`: what good would be\n- `kota_current`: the reading, when there is only one\n- `kota_values`: all readings, such as `temperature: 23.4`\n\nAnything unknown is left out, so check with `is defined`. KOTA starts the script and does not wait for it. Scenes receive nothing.",
           "data": {
             "room_id": "Room",
             "action": "Action",
@@ -156,10 +165,13 @@
     },
     "action": {
       "options": {
-        "lower_temperature": "Lower the temperature",
         "increase_ventilation": "Increase ventilation",
+        "lower_temperature": "Lower the temperature",
+        "raise_temperature": "Raise the temperature",
         "dim_lights": "Dim the lights",
-        "raise_humidity": "Raise humidity"
+        "brighten_lights": "Brighten the lights",
+        "raise_humidity": "Raise humidity",
+        "lower_humidity": "Lower humidity"
       }
     }
   },

@@ -51,12 +51,21 @@ ACTION_LOWER_TEMPERATURE: Final = "lower_temperature"
 ACTION_INCREASE_VENTILATION: Final = "increase_ventilation"
 ACTION_DIM_LIGHTS: Final = "dim_lights"
 ACTION_RAISE_HUMIDITY: Final = "raise_humidity"
+# The opposites. No recommendation asks for these yet, and none can by
+# accident: they are not in PARAMETER_TO_ACTION, so only a recommendation that
+# names its `action` can reach them.
+ACTION_RAISE_TEMPERATURE: Final = "raise_temperature"
+ACTION_BRIGHTEN_LIGHTS: Final = "brighten_lights"
+ACTION_LOWER_HUMIDITY: Final = "lower_humidity"
 
 ACTION_TYPES: Final[tuple[str, ...]] = (
-    ACTION_LOWER_TEMPERATURE,
     ACTION_INCREASE_VENTILATION,
+    ACTION_LOWER_TEMPERATURE,
+    ACTION_RAISE_TEMPERATURE,
     ACTION_DIM_LIGHTS,
+    ACTION_BRIGHTEN_LIGHTS,
     ACTION_RAISE_HUMIDITY,
+    ACTION_LOWER_HUMIDITY,
 )
 
 # Which action a recommendation drives, derived from its `parameter`.
