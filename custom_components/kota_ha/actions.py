@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -67,6 +67,43 @@ def action_for(recommendation: dict[str, Any]) -> str | None:
     if not isinstance(parameter, str):
         return None
     return PARAMETER_TO_ACTION.get(parameter)
+
+
+# What KOTA knows about the target, passed to a script that wants it.
+#
+# Named with a `kota_` prefix so they cannot collide with a variable the
+# user's own script already defines - a script is somebody else's code and
+# this is injecting names into it.
+TARGET_VARIABLES: Final = ("ideal_min", "ideal_max", "current")
+
+
+def _target_variables(
+    recommendation: dict[str, Any], domain: str
+) -> dict[str, Any]:
+    """The `variables:` payload for a script call, or nothing.
+
+    KOTA says what good would be and leaves the decision to the script: a
+    script that ignores these behaves exactly as it did before they existed,
+    which is what keeps "KOTA never invents a setpoint" true.
+
+    Only for scripts. `scene.turn_on` takes no variables, and passing them
+    would be a service call with parameters the scene cannot use - Home
+    Assistant would reject the whole call, so a scene user would lose the
+    action entirely.
+
+    Absent fields are skipped rather than sent as None. The engine omits them
+    whenever no single band describes the recommendation (a correlation
+    spanning several variables), and a script testing `is defined` should
+    get a straight answer.
+    """
+    if domain != "script":
+        return {}
+    variables = {
+        f"kota_{name}": recommendation[name]
+        for name in TARGET_VARIABLES
+        if isinstance(recommendation.get(name), (int, float))
+    }
+    return {"variables": variables} if variables else {}
 
 
 class ActionRunner:
@@ -206,7 +243,7 @@ class ActionRunner:
             await self.hass.services.async_call(
                 domain,
                 "turn_on",
-                {"entity_id": target},
+                {"entity_id": target, **_target_variables(recommendation, domain)},
                 blocking=False,
             )
         except Exception as err:  # noqa: BLE001 - logged; a failed action is
