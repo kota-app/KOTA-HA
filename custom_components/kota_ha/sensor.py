@@ -53,6 +53,9 @@ class ParameterSpec:
     # Colour temperature in kelvin and the two flicker figures have no
     # SensorDeviceClass, so they are published with a name and unit only.
     precision: int = 1
+    # Multiplied onto the backend's value before it is published, for the one
+    # parameter whose stored unit is not the unit we publish. See `pressure`.
+    scale: float = 1.0
 
 
 # Only the parameters a Sensor Box actually reports. Anything the backend adds
@@ -66,8 +69,27 @@ PARAMETERS: tuple[ParameterSpec, ...] = (
         UnitOfTemperature.CELSIUS,
     ),
     ParameterSpec("humidity", "Humidity", SensorDeviceClass.HUMIDITY, PERCENTAGE),
+    # The only scaled parameter. A V2 Sensor Box stores pressure in Pascals -
+    # the BME688's native unit - and that is deliberate: InfluxDB keeps the
+    # raw reading, so the stored series has no unit discontinuity partway
+    # through its history. Converting at the point of display keeps that
+    # true while still publishing the unit Home Assistant expects.
+    #
+    # Without this a box reported ~102000 hPa instead of ~1020.
+    #
+    # ⚠ Applied to *every* box, and a V1 habitat unit already reports hPa -
+    # different hardware, different firmware. V1 boxes live in the habitat
+    # rather than in homes, so none should ever reach an HA-linked room, but
+    # one assigned to a room would be divided by 100 here and read ~10 hPa.
+    # Normalising in the backend's SensorboxV2Service instead would fix that
+    # and cover the app and the recommendation engine too; this is scoped to
+    # the integration by decision (2026-12-07).
     ParameterSpec(
-        "pressure", "Pressure", SensorDeviceClass.PRESSURE, UnitOfPressure.HPA
+        "pressure",
+        "Pressure",
+        SensorDeviceClass.PRESSURE,
+        UnitOfPressure.HPA,
+        scale=0.01,
     ),
     ParameterSpec(
         "co2",
@@ -213,7 +235,14 @@ class KotaRoomSensor(SensorEntity):
         if readings is None:
             return None
         value = readings.get(self._spec.key)
-        return value if isinstance(value, (int, float)) else None
+        if not isinstance(value, (int, float)):
+            return None
+        # `is True`-style guard rather than a plain multiply: a bool is an
+        # int in Python, so a backend sending `true` would otherwise publish
+        # 1 as a reading rather than nothing.
+        if isinstance(value, bool):
+            return None
+        return value * self._spec.scale
 
     async def async_added_to_hass(self) -> None:
         """Refresh when the collector receives new readings.
