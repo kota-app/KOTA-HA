@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -27,15 +28,21 @@ from homeassistant.const import (
     CONCENTRATION_PARTS_PER_MILLION,
     LIGHT_LUX,
     PERCENTAGE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     UnitOfPressure,
     UnitOfSoundPressure,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import dt as dt_util
 
 from . import KotaConfigEntry
+from .actions import Report
 from .collector import Collector
 from .const import DOMAIN
 
@@ -138,6 +145,7 @@ async def async_setup_entry(
     creating everything once.
     """
     collector: Collector = entry.runtime_data
+    async_add_entities([KotaLastActionSensor(collector, entry)])
     # Keyed by (room, parameter), not by room. Keying by room alone meant a
     # room that later began reporting something new - a box swapped for one
     # that also measures sound - never got that entity until a reload.
@@ -239,3 +247,106 @@ class KotaRoomSensor(SensorEntity):
                 self.async_write_ha_state
             )
         )
+
+
+REPORT_ATTRIBUTES = (
+    "outcome",
+    "action",
+    "room_id",
+    "room_name",
+    "area_id",
+    "values",
+    "target",
+    "runs_today",
+    "recommendation_id",
+)
+# Home Assistant refuses longer states.
+MAX_STATE_LENGTH = 255
+
+
+class KotaLastActionSensor(SensorEntity, RestoreEntity):
+    """What KOTA last did, or would have done if something were set up.
+
+    A text sensor, so the logbook lists every change by itself. The details
+    are attributes, for automations.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "last_action"
+    _attr_icon = "mdi:home-automation"
+
+    def __init__(self, collector: Collector, entry: KotaConfigEntry) -> None:
+        self._actions = collector.actions
+        self._texts: dict[str, str] = {}
+        self._attr_unique_id = f"{entry.entry_id}_last_action"
+        # Otherwise the id follows the server's language, and the automation
+        # in the README would only work in English.
+        self.entity_id = "sensor.kota_last_action"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="KOTA",
+            manufacturer="KOTA",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        for category in ("common", "selector"):
+            self._texts |= await async_get_translations(
+                self.hass, self.hass.config.language, category, {DOMAIN}
+            )
+        if (last := await self.async_get_last_state()) is not None:
+            if last.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                self._attr_native_value = last.state
+                self._attr_extra_state_attributes = {
+                    key: last.attributes[key]
+                    for key in REPORT_ATTRIBUTES
+                    if key in last.attributes
+                }
+        self.async_on_remove(self._actions.async_add_report_listener(self._on_report))
+
+    @callback
+    def _on_report(self, report: Report) -> None:
+        text = self._describe(report)[:MAX_STATE_LENGTH]
+        if text == self._attr_native_value:
+            # An unchanged state would not reach the logbook.
+            time = dt_util.now().strftime("%H:%M:%S")
+            text = f"{text[: MAX_STATE_LENGTH - 11]} · {time}"
+        self._attr_native_value = text
+        self._attr_extra_state_attributes = {
+            key: report[key] for key in REPORT_ATTRIBUTES
+        }
+        self.async_write_ha_state()
+
+    def _describe(self, report: Report) -> str:
+        """Kids' room · Increase ventilation · CO₂ 1430 ppm · ran Fan on (2 today)"""
+        action = report["action"]
+        target = report["target"]
+        state = self.hass.states.get(target) if target else None
+        outcome = self._text(f"outcome_{report['outcome']}").format(
+            target=state.name if state else target, count=report["runs_today"]
+        )
+        return " · ".join(
+            [
+                report["room_name"] or self._text("no_room"),
+                self._text(action, "selector.action.options"),
+                *self._readings(report["values"]),
+                outcome,
+            ]
+        )
+
+    def _readings(self, values: dict[str, Any]) -> list[str]:
+        """The readings behind it that have a name here."""
+        readings = []
+        for variable, value in values.items():
+            template = self._texts.get(f"component.{DOMAIN}.common.reading_{variable}")
+            if template is None or not isinstance(value, (int, float)):
+                continue
+            number = f"{value:.{1 if variable == 'temperature' else 0}f}"
+            if self.hass.config.language == "pl":
+                number = number.replace(".", ",")
+            readings.append(template.format(value=number))
+        return readings
+
+    def _text(self, key: str, section: str = "common") -> str:
+        return self._texts.get(f"component.{DOMAIN}.{section}.{key}", key)

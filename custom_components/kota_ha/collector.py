@@ -407,6 +407,7 @@ class Collector:
                 },
             )
         self._fired_recommendations = set(current)
+        self.actions.async_keep_reports(set(current))
 
     def _store_room_readings(self, rooms: Any) -> None:
         """Keep the Sensor Box readings the backend just sent back.

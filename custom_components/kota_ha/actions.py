@@ -38,10 +38,11 @@ rather than "wrote a value to your heating".
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, Literal
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -67,6 +68,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# What became of a possible action. Shown by the "last action" sensor.
+Outcome = Literal["ran", "not_set_up", "daily_limit", "failed"]
+Report = dict[str, Any]
 
 
 def action_for(recommendation: dict[str, Any]) -> str | None:
@@ -194,6 +199,10 @@ class ActionRunner:
         self._today: dict[str, tuple[str, int]] = {}
         # The day its cap was last reported in the log.
         self._cap_reported: dict[str, str] = {}
+        # Recommendation key -> the outcome last reported for it, so a lasting
+        # problem is not reported again on every flush.
+        self._reported: dict[str, Outcome] = {}
+        self._report_listeners: list[Callable[[Report], None]] = []
         # Keyed per config entry, so two paired installations keep their own
         # budgets rather than one starving the other.
         self._store: Store = Store(
@@ -264,12 +273,49 @@ class ActionRunner:
         mapping = self.entry.options.get(CONF_ACTIONS)
         return mapping if isinstance(mapping, dict) else {}
 
-    def _target_for(self, action: str, room_id: Any) -> str | None:
-        """The room's own choice if it has one, else the general mapping."""
-        overrides = room_overrides(self.entry)
-        if (room_id, action) in overrides:
-            return overrides[room_id, action]
-        return self._targets.get(action)
+    @callback
+    def async_add_report_listener(
+        self, listener: Callable[[Report], None]
+    ) -> Callable[[], None]:
+        """Be told what KOTA did, or would have done."""
+        self._report_listeners.append(listener)
+        return lambda: self._report_listeners.remove(listener)
+
+    @callback
+    def async_keep_reports(self, keys: set[str]) -> None:
+        """Forget recommendations that have cleared, so that one which comes
+        back is reported again.
+        """
+        self._reported = {k: v for k, v in self._reported.items() if k in keys}
+
+    def _report(
+        self,
+        outcome: Outcome,
+        action: str,
+        recommendation: dict[str, Any],
+        target: str | None,
+        runs_today: int | None = None,
+    ) -> None:
+        """Tell the listeners. Every run counts; anything else only when it is
+        news for this recommendation.
+        """
+        key = recommendation.get("key") or recommendation.get("id", "?")
+        if outcome != "ran" and self._reported.get(key) == outcome:
+            return
+        self._reported[key] = outcome
+        report: Report = {
+            "outcome": outcome,
+            "action": action,
+            "room_id": recommendation.get("room_id"),
+            "room_name": recommendation.get("room_name"),
+            "area_id": recommendation.get("area_id"),
+            "values": recommendation.get("values") or {},
+            "target": target,
+            "runs_today": runs_today,
+            "recommendation_id": recommendation.get("id"),
+        }
+        for listener in list(self._report_listeners):
+            listener(report)
 
     async def async_consider(self, recommendation: dict[str, Any]) -> None:
         """Run the mapped script for this recommendation, if everything
@@ -290,13 +336,28 @@ class ActionRunner:
             _LOGGER.debug("%s drives no known action type", rec_id)
             return
 
-        target = self._target_for(action, recommendation.get("room_id"))
+        # The room's own choice if it has one, else the general mapping.
+        overrides = room_overrides(self.entry)
+        own = (recommendation.get("room_id"), action)
+        target = overrides[own] if own in overrides else self._targets.get(action)
         if not target:
             _LOGGER.debug(
                 "%s wants %s but nothing is set to run for it here",
                 rec_id,
                 action,
             )
+            if own not in overrides:
+                # Not for a room the user set to "never": that is an answer.
+                self._report("not_set_up", action, recommendation, None)
+            return
+        if self.hass.states.get(target) is None:
+            # Home Assistant ignores a call to something that does not exist,
+            # so it must not use up the wait or the daily count. While it is
+            # starting, scripts may simply not be loaded yet. `is_running` is
+            # already true then.
+            if self.hass.state is CoreState.running:
+                _LOGGER.debug("%s is missing, so %s cannot run", target, action)
+                self._report("failed", action, recommendation, target)
             return
 
         now = dt_util.utcnow()
@@ -304,6 +365,7 @@ class ActionRunner:
         if not self._hysteresis_allows(action, budget, now):
             return
         if not self._cap_allows(action, budget, now):
+            self._report("daily_limit", action, recommendation, target)
             return
 
         domain = target.split(".", 1)[0]
@@ -336,6 +398,10 @@ class ActionRunner:
             # not worth taking the flush down for, and the next recommendation
             # will try again once hysteresis has passed.
             _LOGGER.error("Could not run %s for %s: %s", target, action, err)
+            self._report("failed", action, recommendation, target)
+            return
+        runs_today = self._today[budget][1]
+        self._report("ran", action, recommendation, target, runs_today)
 
     def _hysteresis_allows(self, action: str, budget: str, now: datetime) -> bool:
         last = self._last_run.get(budget)

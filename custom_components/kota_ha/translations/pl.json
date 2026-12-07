@@ -162,5 +162,27 @@
         "raise_humidity": "Podnieś wilgotność"
       }
     }
+  },
+  "common": {
+    "no_room": "Bez pomieszczenia",
+    "outcome_ran": "uruchomiono {target} (dziś: {count})",
+    "outcome_not_set_up": "nie uruchomiono, nic nie ustawiono",
+    "outcome_daily_limit": "nie uruchomiono, limit dzienny wyczerpany",
+    "outcome_failed": "nie udało się uruchomić {target}",
+    "reading_temperature": "Temperatura {value} °C",
+    "reading_humidity": "Wilgotność {value} %",
+    "reading_co2": "CO₂ {value} ppm",
+    "reading_voc_index": "Indeks VOC {value}",
+    "reading_light_lux": "Światło {value} lx",
+    "reading_cct": "Barwa światła {value} K",
+    "reading_noise": "Hałas {value} dB",
+    "reading_pm2_5": "PM2.5 {value} µg/m³"
+  },
+  "entity": {
+    "sensor": {
+      "last_action": {
+        "name": "Ostatnia akcja"
+      }
+    }
   }
 }

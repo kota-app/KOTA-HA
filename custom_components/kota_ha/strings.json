@@ -162,5 +162,27 @@
         "raise_humidity": "Raise humidity"
       }
     }
+  },
+  "common": {
+    "no_room": "No room",
+    "outcome_ran": "ran {target} ({count} today)",
+    "outcome_not_set_up": "not run, nothing set up",
+    "outcome_daily_limit": "not run, daily limit reached",
+    "outcome_failed": "could not run {target}",
+    "reading_temperature": "Temperature {value} °C",
+    "reading_humidity": "Humidity {value} %",
+    "reading_co2": "CO₂ {value} ppm",
+    "reading_voc_index": "VOC index {value}",
+    "reading_light_lux": "Light {value} lx",
+    "reading_cct": "Colour temperature {value} K",
+    "reading_noise": "Noise {value} dB",
+    "reading_pm2_5": "PM2.5 {value} µg/m³"
+  },
+  "entity": {
+    "sensor": {
+      "last_action": {
+        "name": "Last action"
+      }
+    }
   }
 }

@@ -51,6 +51,8 @@ def calls(hass: HomeAssistant):
 
     hass.services.async_register("script", "turn_on", _handler)
     hass.services.async_register("scene", "turn_on", _handler)
+    hass.states.async_set(SCRIPT, "off")
+    hass.states.async_set(SCENE, "unknown")
     return recorded
 
 

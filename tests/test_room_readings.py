@@ -138,7 +138,8 @@ async def test_no_entities_for_a_room_with_no_box(hass: HomeAssistant):
     entry = _entry(hass)
     await _setup(hass, entry, readings=[])
 
-    assert [s for s in hass.states.async_entity_ids("sensor")] == []
+    # Only the one that reports KOTA's own actions.
+    assert hass.states.async_entity_ids("sensor") == ["sensor.kota_last_action"]
 
 
 async def test_no_heartbeat_for_an_installation_with_no_rooms(
@@ -193,9 +194,12 @@ async def test_readings_from_a_flush_create_entities_later(hass: HomeAssistant):
     """
     entry = _entry_with_a_room(hass)
     await _setup(hass, entry, readings=[])
-    assert er.async_entries_for_config_entry(
-        er.async_get(hass), entry.entry_id
-    ) == []
+    assert [
+        item.entity_id
+        for item in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    ] == ["sensor.kota_last_action"]
 
     collector = entry.runtime_data
     with patch(

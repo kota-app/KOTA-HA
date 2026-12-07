@@ -138,6 +138,29 @@ ventilate:
           target: { area_id: "{{ kota_area_id }}" }
 ```
 
+**See what KOTA did, or would have done.** `sensor.kota_last_action` changes on
+every run, and also when an action was possible but nothing is set up for it:
+
+    Kids' room · Increase ventilation · CO₂ 1430 ppm · not run, nothing set up
+
+The logbook lists each change. A lasting problem is listed once while nothing
+runs, and waiting between runs is not listed. The attributes are `outcome`
+(`ran`, `not_set_up`, `daily_limit` or `failed`), `action`, `room_id`,
+`room_name`, `area_id`, `values`, `target`, `runs_today` and
+`recommendation_id`. To be told when there is something to set up:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: sensor.kota_last_action
+    not_from: [unavailable] # or every restart would repeat the last one
+    not_to: [unavailable, unknown]
+conditions: "{{ trigger.to_state.attributes.outcome == 'not_set_up' }}"
+actions:
+  - action: notify.notify
+    data: { message: "{{ trigger.to_state.state }}" }
+```
+
 **One room can do it differently.** On the integration page, "Add an action for
 one room" gives a room its own script or scene for one action, even when that
 action is off everywhere else. Leave the script empty and the action never runs
