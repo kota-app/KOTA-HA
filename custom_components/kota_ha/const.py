@@ -188,6 +188,13 @@ DEFAULT_FLUSH_INTERVAL: Final = 30
 MIN_FLUSH_INTERVAL: Final = 15
 MAX_FLUSH_INTERVAL: Final = 300
 
+# Home Assistant only announces changes, so a steady sensor would look silent,
+# and KOTA's "for 30 minutes" rules need a reading in every five minutes. A
+# value that has not changed is therefore repeated this often (seconds)...
+REPEAT_AFTER: Final = 240
+# ...unless the sensor itself has not reported for this long. It may be dead.
+REPEAT_MAX_AGE: Final = 2 * 60 * 60
+
 # Well inside the backend's 5000-record limit and its 10 MB body limit
 # (~200 B/record).
 MAX_BATCH: Final = 5000

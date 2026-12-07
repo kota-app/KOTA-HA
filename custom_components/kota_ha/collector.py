@@ -21,6 +21,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.helpers import area_registry as ar, device_registry as dr
@@ -47,6 +48,8 @@ from .const import (
     BUFFER_CAP,
     MAX_BATCH,
     REGISTRY_DEBOUNCE,
+    REPEAT_AFTER,
+    REPEAT_MAX_AGE,
 )
 from .rooms import Resolution, TrackedEntity, resolve
 
@@ -73,6 +76,8 @@ class Collector:
         self.flush_interval = flush_interval
 
         self._buffer: deque[dict[str, Any]] = deque(maxlen=BUFFER_CAP)
+        # entity_id -> when a reading of it was last buffered.
+        self._recorded_at: dict[str, datetime] = {}
         # room_key -> parameter -> value, as last reported by the backend.
         # Only Sensor Box data: Home Assistant's own sensors are not sent
         # back, so these never feed on themselves.
@@ -220,7 +225,34 @@ class Collector:
         except ValueError:
             self.dropped_non_numeric += 1
             return
+        self._record(
+            tracked, new_state, value, new_state.last_updated or dt_util.utcnow()
+        )
 
+    def _repeat_steady_readings(self) -> None:
+        """Buffer the current value of every sensor that has not changed lately."""
+        now = dt_util.utcnow()
+        for entity_id, tracked in self._resolution.entities.items():
+            recorded_at = self._recorded_at.get(entity_id)
+            if recorded_at and (now - recorded_at).total_seconds() < REPEAT_AFTER:
+                continue
+            state = self.hass.states.get(entity_id)
+            if (
+                state is None
+                or state.state.strip().lower() in NON_NUMERIC_STATES
+                or (now - state.last_reported).total_seconds() > REPEAT_MAX_AGE
+            ):
+                continue
+            try:
+                value = float(state.state)
+            except ValueError:
+                continue
+            self._record(tracked, state, value, now)
+
+    def _record(
+        self, tracked: TrackedEntity, state: State, value: float, at: datetime
+    ) -> None:
+        self._recorded_at[tracked.entity_id] = dt_util.utcnow()
         if len(self._buffer) == BUFFER_CAP:
             # The deque drops the oldest for us; count it so the loss is
             # visible rather than silent. Recent readings are what the rules
@@ -232,11 +264,9 @@ class Collector:
                 "entity_id": tracked.entity_id,
                 "room_key": tracked.room_key,
                 "device_class": tracked.device_class,
-                "unit": tracked.unit or _unit_from(new_state),
+                "unit": tracked.unit or _unit_from(state),
                 "value": value,
-                "timestamp": (
-                    new_state.last_updated or dt_util.utcnow()
-                ).isoformat(),
+                "timestamp": at.isoformat(),
             }
         )
 
@@ -276,6 +306,7 @@ class Collector:
             # exactly the conditions the rate limit cares about.
             return
         async with self._flush_lock:
+            self._repeat_steady_readings()
             if not self._buffer and not self._resolution.rooms:
                 # Nothing to send *and* nothing to receive: with no rooms
                 # declared there is no Sensor Box reading to come back, so
