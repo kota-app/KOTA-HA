@@ -511,18 +511,19 @@ class KotaHaOptionsFlow(OptionsFlow):
         room end up in one KOTA room.
         """
         entry = self.config_entry
+        link_fields = _link_fields(self.hass, self._areas)
         if user_input is not None:
             self.hass.config_entries.async_update_entry(
                 entry,
                 data={
                     **entry.data,
-                    CONF_ROOM_LINKS: _links_from_input(user_input, self._areas),
+                    CONF_ROOM_LINKS: _links_from_input(user_input, link_fields),
                 },
             )
             return await self.async_step_actions()
 
         rooms = await self._fetch_available_rooms()
-        if not self._areas or not rooms:
+        if not link_fields or not rooms:
             # Nothing to link to, so do not show an empty picker. Existing
             # links are left exactly as they were.
             return await self.async_step_actions()
@@ -568,10 +569,10 @@ class KotaHaOptionsFlow(OptionsFlow):
         fields: dict[Any, Any] = {}
         for action in ACTION_TYPES:
             current = existing.get(action) if isinstance(existing, dict) else None
-            key = (
-                vol.Optional(f"action_{action}", default=current)
-                if current
-                else vol.Optional(f"action_{action}")
+            # suggested_value, not default: a default is put back when the
+            # field is cleared, so an action could never be turned off again.
+            key = vol.Optional(
+                f"action_{action}", description={"suggested_value": current}
             )
             fields[key] = EntitySelector(
                 EntitySelectorConfig(domain=["script", "scene"])
