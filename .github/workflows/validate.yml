@@ -18,8 +18,10 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # No brand icon yet; it is only required for the HACS default store.
-          ignore: brands
+          # Both are required only for the HACS default store, not for a custom
+          # repository: there is no brand icon yet, and HACS accepts only
+          # OSI-approved open-source licenses, while this one is proprietary.
+          ignore: brands license
 
   hassfest:
     name: hassfest
