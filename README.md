@@ -25,6 +25,19 @@ name, which is why they are kept out of there.
 Home Assistant 2025.4 or newer. Custom rooms use config subentries, which
 arrived in that release.
 
+## Installing
+
+Through [HACS](https://hacs.xyz):
+
+1. HACS → ⋮ → Custom repositories.
+2. Repository `https://github.com/kota-app/kota-ha`, type **Integration**, Add.
+3. Find KOTA in HACS, Download, and restart Home Assistant.
+
+HACS then shows new versions as updates.
+
+By hand: copy `custom_components/kota_ha` into your Home Assistant's
+`config/custom_components/` and restart.
+
 ## Setting it up
 
 1. Settings → Devices & Services → Add Integration → KOTA.
@@ -203,3 +216,15 @@ restart's readings are worth.
 If KOTA stops accepting the installation - usually because it was removed in
 the app - uploading stops and Home Assistant asks you to pair again. Your rooms
 are kept.
+
+## Releasing
+
+Work happens on KOTA's Gitea; `github.com/kota-app/kota-ha` is a push mirror
+of it, because HACS installs only from GitHub.
+
+1. Bump `version` in `custom_components/kota_ha/manifest.json` and commit.
+2. Tag that commit `v<version>` (for example `v0.1.1`) and push the commit and
+   the tag to Gitea.
+3. The mirror carries both to GitHub, where the Release workflow checks the
+   tag matches the manifest and publishes the release HACS offers as an
+   update.
