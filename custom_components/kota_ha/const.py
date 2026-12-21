@@ -209,6 +209,13 @@ BACKOFF_START: Final = 30
 BACKOFF_MAX: Final = 900
 BACKOFF_JITTER: Final = 0.25
 
+# How many times in a row a batch may be refused with an answer the flush
+# has no specific handling for (404, 409, 413, 422...) before it is dropped.
+# Kept and retried until then, because during a deploy such answers pass;
+# dropped after, so a batch the backend will never take cannot block every
+# reading queued behind it.
+REFUSAL_LIMIT: Final = 5
+
 # Pairing. The code is valid for ten minutes; polling starts fast and eases
 # off so a slow user does not spend the installation's whole rate budget.
 PAIRING_POLL_FAST: Final = 3

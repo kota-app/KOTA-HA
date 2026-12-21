@@ -35,6 +35,7 @@ from homeassistant.util import dt as dt_util
 from .actions import ActionRunner
 from .api import (
     KotaApiClient,
+    KotaApiError,
     KotaAuthError,
     KotaBadRequest,
     KotaRateLimited,
@@ -47,6 +48,7 @@ from .const import (
     BACKOFF_START,
     BUFFER_CAP,
     MAX_BATCH,
+    REFUSAL_LIMIT,
     REGISTRY_DEBOUNCE,
     REPEAT_AFTER,
     REPEAT_MAX_AGE,
@@ -97,6 +99,12 @@ class Collector:
         self._flush_lock = asyncio.Lock()
         self._backoff = 0
         self._stopped = False
+        # Refusals in a row with no specific handling; see REFUSAL_LIMIT.
+        self._refusals = 0
+        # Whether the current streak of unexpected flush errors has been
+        # logged, so it is logged once with its traceback rather than every
+        # interval while it lasts.
+        self._failure_logged = False
 
         # Diagnostics. Counters rather than log lines, so a sensor that is
         # unavailable half the time does not fill the log.
@@ -280,8 +288,23 @@ class Collector:
         self._unsub_timer = async_call_later(self.hass, delay, self._timer_flush)
 
     async def _timer_flush(self, _now: datetime) -> None:
+        """Flush, and schedule the next flush whatever happens.
+
+        The loop is the only thing that sends readings and receives the
+        Sensor Box values and recommendations. An error escaping it used to
+        stop all of that until the integration was reloaded.
+
+        Not `finally`: a cancellation, which is how an unload stops this,
+        must not schedule another flush.
+        """
         self._unsub_timer = None
-        await self.async_flush()
+        try:
+            await self.async_flush()
+        except Exception as err:  # noqa: BLE001 - the loop must survive anything
+            if not self._failure_logged:
+                _LOGGER.exception("KOTA upload failed unexpectedly; will retry")
+                self._failure_logged = True
+            self._fail(f"unexpected error: {err!r}")
         self._schedule_flush(self._next_delay())
 
     def _next_delay(self) -> float:
@@ -365,13 +388,30 @@ class Collector:
                 self._fail(str(err))
                 _LOGGER.debug("Flush failed, will retry: %s", err)
                 return
+            except Exception as err:  # noqa: BLE001 - see _refused
+                # KotaApiError for any answer without its own handling above
+                # (404, 409, 413, 422...), or anything else the request
+                # raised. Either may pass, as during a backend deploy, so the
+                # batch is kept - up to a point.
+                self._refused(batch, err)
+                return
 
             self.sent += len(batch)
             self._backoff = 0
+            self._refusals = 0
+            self._failure_logged = False
             self.last_error = None
             if isinstance(result, dict):
-                self._store_room_readings(result.get("rooms"))
-                self._fire_recommendations(result.get("recommendations"))
+                # Each on its own: the batch is already accepted, so neither
+                # may stop the other or undo the upload.
+                try:
+                    self._store_room_readings(result.get("rooms"))
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Could not apply the Sensor Box readings")
+                try:
+                    self._fire_recommendations(result.get("recommendations"))
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Could not handle the recommendations")
             accepted = result.get("accepted") if isinstance(result, dict) else None
             if accepted is not None and accepted != len(batch):
                 # The contract says all-or-nothing, so this cannot happen -
@@ -381,6 +421,30 @@ class Collector:
                     len(batch),
                     accepted,
                 )
+
+    def _refused(self, batch: list[dict[str, Any]], err: Exception) -> None:
+        """Keep a refused batch for another try, or drop it after too many."""
+        self._refusals += 1
+        reason = str(err) or repr(err)
+        if self._refusals >= REFUSAL_LIMIT:
+            _LOGGER.error(
+                "Backend refused a batch of %d readings %d times in a row, so "
+                "it has been dropped: %s",
+                len(batch),
+                self._refusals,
+                reason,
+            )
+            self._refusals = 0
+            self.last_error = reason
+            self._backoff = 0
+            return
+        self._requeue(batch)
+        self._fail(reason)
+        if isinstance(err, KotaApiError):
+            _LOGGER.debug("Flush refused, will retry: %s", reason)
+        elif not self._failure_logged:
+            _LOGGER.exception("KOTA upload failed unexpectedly; will retry")
+            self._failure_logged = True
 
     def _fire_recommendations(self, recommendations: Any) -> None:
         """Fire a `kota_recommendation` event per new room recommendation.
